@@ -48,3 +48,27 @@ def test_invalid_optional_numeric_values_are_unknown():
                                  'streams': [{'width': 0, 'channels': -1, 'sample_rate': 'N/A'}]})
     assert info.size_bytes is None and info.duration is None and info.bit_rate is None
     assert info.streams[0].width is None and info.streams[0].channels is None
+
+
+def test_stream_roles_preserve_ffprobe_kinds_and_codec_tags():
+    info = parse_probe(Path('sample.mov'), {
+        'format': {'format_name': 'mov,mp4,m4a,3gp,3g2,mj2'},
+        'chapters': [{'start_time': '0.0', 'end_time': '1.0', 'tags': {'title': 'Intro'}}],
+        'streams': [
+            {'index': 0, 'codec_type': 'video', 'codec_name': 'h264', 'tags': {'timecode': '01:00:00:00'}},
+            {'index': 1, 'codec_type': 'audio', 'codec_name': 'aac'},
+            {'index': 2, 'codec_type': 'subtitle', 'codec_name': 'mov_text', 'codec_tag_string': 'text'},
+            {'index': 3, 'codec_type': 'video', 'codec_name': 'png', 'disposition': {'attached_pic': 1}},
+            {'index': 4, 'codec_type': 'attachment', 'codec_name': 'ttf'},
+            {'index': 5, 'codec_type': 'data', 'codec_tag_string': 'tmcd'},
+            {'index': 6, 'codec_type': 'data', 'codec_name': 'bin_data', 'codec_tag_string': 'text'},
+            {'index': 7, 'codec_type': 'data', 'codec_name': 'bin_data', 'codec_tag_string': 'gpmd'},
+            {'index': 8},
+        ],
+    })
+    assert tuple(map(info.stream_role, info.streams)) == (
+        'video', 'audio', 'subtitle', 'cover artwork', 'attachment', 'timecode',
+        'chapter data', 'auxiliary data', 'unknown',
+    )
+    assert info.streams[5] == MediaStream(5, 'data', 'unknown', codec_tag='tmcd')
+    assert info.streams[6].kind == 'data'

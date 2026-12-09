@@ -35,10 +35,10 @@ def _text(value, maximum=32768, optional=False):
     return value
 
 
-def _number(value, integer=False):
+def _number(value, integer=False, *, signed=False):
     if value is None:
         return None
-    if (type(value) not in (int, float) or not math.isfinite(value) or value < 0
+    if (type(value) not in (int, float) or not math.isfinite(value) or (not signed and value < 0)
             or integer and type(value) is not int):
         raise ValueError('Invalid history numeric value')
     return value
@@ -59,7 +59,8 @@ def _texts(value, maximum_length=256, maximum_items=256):
 def parse_media(data):
     if data is None:
         return None
-    if not isinstance(data, dict) or set(data) != {f.name for f in fields(MediaFile)}:
+    required = {field.name for field in fields(MediaFile)} - {'start_time'}
+    if not isinstance(data, dict) or set(data).difference({'start_time'}) != required:
         raise ValueError('Invalid history media fields')
     if not isinstance(data['streams'], list) or len(data['streams']) > 256:
         raise ValueError('Invalid history streams')
@@ -102,7 +103,7 @@ def parse_media(data):
         chapters.append(MediaChapter(_number(chapter['start']), _number(chapter['end']), _text(chapter['title'], optional=True)))
     return MediaFile(Path(_text(data['path'])), _text(data['format_name']), _number(data['duration']),
                      _number(data['size_bytes'], True), tuple(streams), _number(data['bit_rate'], True),
-                     tags, tuple(chapters))
+                     tags, tuple(chapters), _number(data.get('start_time'), signed=True))
 
 
 def record_payload(record):

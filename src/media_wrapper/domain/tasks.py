@@ -34,6 +34,14 @@ TRANSITIONS = {
 }
 
 
+@dataclass(frozen=True)
+class StagedOutput:
+    plan: OperationPlan
+    source_identity: tuple[int, int, int, int]
+    directory_identity: tuple[int, int]
+    file_identity: tuple[int, int, int, int]
+
+
 @dataclass
 class TaskRecord:
     plan: OperationPlan
@@ -61,6 +69,7 @@ class TaskRecord:
     log_path: Path | None = field(default=None, repr=False, compare=False)
     log_error: str = field(default='', repr=False, compare=False)
     before_publication: Callable[[Path, Path, MediaFile], None] | None = field(default=None, repr=False, compare=False)
+    recoverable_output: StagedOutput | None = field(default=None, repr=False, compare=False)
 
     @property
     def elapsed(self) -> float | None:

@@ -11,11 +11,13 @@ from media_wrapper.application.conversion_service import (
     conversion_plan,
 )
 from media_wrapper.application.operation_task import OperationTask
+from media_wrapper.domain.media import MediaFile, MediaStream
 from media_wrapper.domain.operations import (
     EncodingProfile,
     PlanValidationError,
     StreamSelection,
 )
+from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskRecord, TaskStatus
 from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
 from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders, parse_encoders
@@ -104,6 +106,25 @@ def test_target_size_estimate_and_two_pass(video_sample):
     assert len(commands) == 2
     assert commands[0][commands[0].index('-pass:0') + 1] == '1'
     assert commands[1][commands[1].index('-pass:0') + 1] == '2'
+
+
+def test_target_size_budgets_copied_auxiliary_streams(tmp_path):
+    from media_wrapper.application.size_estimate import estimate_output
+    from media_wrapper.domain.target_size import apply_target_size
+
+    media = MediaFile(tmp_path / 'source.mov', 'mov,mp4', duration=1, streams=(
+        MediaStream(0, 'video', 'h264'), MediaStream(1, 'data', codec_tag='tmcd', bit_rate=32),
+    ))
+    request = ConversionRequest(tmp_path / 'result.mov', Container.MOV, ((0, 'libx264'), (1, 'copy')),
+                                mode='target', target_size_bytes=100000)
+    planned = apply_target_size(conversion_plan(media, request))
+    assert planned.two_pass
+    assert planned.streams[0].profile.bitrate == int(100000 * 8 * .98 - 32)
+    assert planned.streams[1] == StreamSelection(1)
+    assert 'Two-pass video:' in estimate_output(media, request)
+    unmeasured = replace(media, streams=(media.streams[0], replace(media.streams[1], bit_rate=None)))
+    with pytest.raises(PlanValidationError, match=r'stream 1 \(timecode\).*Omit'):
+        apply_target_size(conversion_plan(unmeasured, request))
 
 
 def test_real_two_pass_compression(video_sample):

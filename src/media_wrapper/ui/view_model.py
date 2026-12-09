@@ -21,7 +21,7 @@ from media_wrapper.domain.capabilities import CapabilityReport
 from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.inspection import InspectionRecord, InspectionStatus
 from media_wrapper.domain.media import MediaFile
-from media_wrapper.domain.operation_policy import validate_plan
+from media_wrapper.domain.operation_policy import default_stream_action, validate_plan
 from media_wrapper.domain.operations import (
     MediaOperation,
     OperationPlan,
@@ -229,7 +229,8 @@ class DesktopViewModel(QObject):
         self.state.source = info.path
         self.state.media = info
         self.state.selected_streams = self.state.stream_selections.setdefault(
-            info.path, tuple(s.index for s in info.streams if s.index is not None))
+            info.path, tuple(s.index for s in info.streams
+                             if default_stream_action(s, self.state.container) != 'omit'))
         self.state.output = format_inspection(info)
         suffix = CONTAINERS[self.state.container].extension
         if self.state.source is not None:

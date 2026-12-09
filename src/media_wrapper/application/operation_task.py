@@ -3,14 +3,15 @@ import json
 import shutil
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from subprocess import TimeoutExpired
 from threading import Event
 from typing import Any
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
 
-from media_wrapper.application.errors import report_failure
+from media_wrapper.application.errors import ApplicationError, report_failure
 from media_wrapper.application.hardware_selection import cpu_retry_plan
 from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_service import prepare_operation
@@ -18,14 +19,19 @@ from media_wrapper.application.operation_validation import (
     path_identity,
     source_identity,
 )
-from media_wrapper.application.output_verification import verify_output
+from media_wrapper.application.output_verification import (
+    OutputSizeLimitError,
+    OutputVerificationError,
+    stream_inventory,
+    verify_output,
+)
 from media_wrapper.domain.capabilities import GPU_ENCODERS, EncoderStatus
 from media_wrapper.domain.inspection import OperationCancelled
 from media_wrapper.domain.media import MediaFile
 from media_wrapper.domain.operations import OperationPlan
 from media_wrapper.domain.progress import Progress
 from media_wrapper.domain.target_size import tighten_target_size
-from media_wrapper.domain.tasks import TaskRecord, TaskStatus
+from media_wrapper.domain.tasks import StagedOutput, TaskRecord, TaskStatus
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
 from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
 from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
@@ -39,6 +45,7 @@ from media_wrapper.infrastructure.ffmpeg.process_runner import ProcessRunner
 @dataclass(frozen=True)
 class _Oversized:
     actual_bytes: int
+    identity: tuple[int, int, int, int]
 
 
 _MAX_CORRECTIONS = 2
@@ -80,6 +87,7 @@ class OperationTask(QObject):
         self._source_identity: tuple[int, int, int, int] | None = None
         self._destination_identity: tuple[int, int] | None = None
         self._corrections = 0
+        self._recovery = record.recoverable_output
 
     def start(self) -> None:
         self.record.transition(TaskStatus.PREPARING)
@@ -96,6 +104,11 @@ class OperationTask(QObject):
                 self.runner.cancel()
 
     def _prepare(self) -> tuple[OperationPlan, list[str]]:
+        if self._recovery is not None:
+            self._source_identity = self._recovery.source_identity
+            self._destination_identity = self._recovery.directory_identity
+            self._check_paths(self._recovery.plan)
+            return self._recovery.plan, []
         self._source_identity = source_identity(self.record.plan.media.path)
         fingerprint = self._source_identity[2:]
         if self.record.source_fingerprint is not None and self.record.source_fingerprint != fingerprint:
@@ -181,12 +194,17 @@ class OperationTask(QObject):
         self.record.append_log(self.prepared.hardware_note + "\n")
         self.record.partial_path = self.prepared.output.execution_path
         self.record.command = tuple(command)
-        self.record.pass_count = len(self._remaining_commands) + 1
+        self.record.pass_count = len(self._remaining_commands) + bool(command)
         if self.cancel_event.is_set():
             self._end(OperationCancelled())
             return
         self.record.transition(TaskStatus.RUNNING)
-        self._start_command(command)
+        if command:
+            self._start_command(command)
+        else:
+            self.record.recoverable_output = None
+            self.record.append_log('Revalidating the retained output from the previous encoding.\n')
+            self._start_verification()
 
     def _start_command(self, command: list[str]) -> None:
         self.record.command = tuple(command)
@@ -216,9 +234,12 @@ class OperationTask(QObject):
             self.runner.deleteLater()
             self._start_command(self._remaining_commands.pop(0))
         else:
-            self.record.stage = 'Verifying output'
-            self.changed.emit()
-            self._work(self._verify_publish, self._published)
+            self._start_verification()
+
+    def _start_verification(self) -> None:
+        self.record.stage = 'Verifying output'
+        self.changed.emit()
+        self._work(self._verify_publish, self._published)
 
     def _verify_publish(self) -> tuple[MediaFile, str] | _Oversized:
         assert self.prepared is not None
@@ -227,44 +248,81 @@ class OperationTask(QObject):
         temporary = output.execution_path
         if temporary.is_symlink():
             raise ValueError('Temporary output was replaced by a symbolic link')
-        staged_file = source_identity(temporary)
+        try:
+            staged_file = source_identity(temporary)
+        except FileNotFoundError as error:
+            raise OutputVerificationError('Invalid output: FFmpeg exited successfully without a staged file') from error
+        if self._recovery is not None and staged_file != self._recovery.file_identity:
+            raise OutputVerificationError('Retained output changed since the previous attempt')
         actual_bytes = staged_file[2]
-        info = MediaService(self.binaries).inspect(temporary, self.cancel_event)
+        if not actual_bytes:
+            raise OutputVerificationError('Invalid output: staged file is empty (0 bytes)')
+        try:
+            info = MediaService(self.binaries).inspect(temporary, self.cancel_event)
+        except ApplicationError as error:
+            self.record.append_log(f'FFprobe failed on staged output ({actual_bytes:,} bytes)\n{error.details}\n')
+            if isinstance(error.__cause__, (TimeoutExpired, PermissionError, FileNotFoundError)):
+                self._retain_output(plan, staged_file)
+            raise OutputVerificationError(f'Invalid output: FFprobe could not inspect the {actual_bytes:,}-byte staged file') from error
+        self.record.append_log(
+            f'\n{stream_inventory(plan, info)}\nOutput file size: {actual_bytes:,} bytes\n'
+            f'FFprobe output properties: {json.dumps(asdict(info), default=str)}\n'
+        )
         if info.size_bytes != actual_bytes:
-            raise ValueError('FFprobe and filesystem disagree on the staged output size')
-        if plan.target_size_bytes is not None and actual_bytes > plan.target_size_bytes:
-            return _Oversized(actual_bytes)
-        verify_output(plan, info)
+            raise OutputVerificationError(
+                f'Output size disagreement: filesystem reports {actual_bytes:,} bytes, FFprobe reports {info.size_bytes}')
+        try:
+            verify_output(plan, info)
+        except OutputSizeLimitError as error:
+            return _Oversized(error.actual_bytes, staged_file)
         if plan.deep_verify and any(s.kind in {'video', 'audio'} and not s.is_artwork for s in info.streams):
-            self._verify_decode(info)
-        self._check_paths(plan)
-        if temporary.is_symlink() or source_identity(temporary) != staged_file:
-            raise ValueError('Temporary output changed during verification')
-        if self.cancel_event.is_set():
-            raise OperationCancelled()
+            try:
+                self._verify_decode(info)
+            except (TimeoutExpired, OSError) as error:
+                self._retain_output(plan, staged_file)
+                raise OutputVerificationError(f'Full decode could not finish: {error}') from error
+        self._check_verified_paths(plan, staged_file)
+        self._retain_output(plan, staged_file)
         before_publication = getattr(self.record, 'before_publication', None)
         if before_publication is not None:
             before_publication(temporary, output.path, info)
+            self._check_verified_paths(plan, staged_file)
         warning = publish_output(temporary, output.path)
+        self.record.recoverable_output = None
         if self._pass_directory is not None:
             shutil.rmtree(self._pass_directory, ignore_errors=True)
             self._pass_directory = None
         return replace(info, path=output.path), warning
+
+    def _check_verified_paths(self, plan: OperationPlan, staged_file: tuple[int, int, int, int]) -> None:
+        self._check_paths(plan)
+        temporary = plan.output.execution_path
+        if temporary.is_symlink() or source_identity(temporary) != staged_file:
+            raise OutputVerificationError('Staged output changed during verification')
+        if self.cancel_event.is_set():
+            raise OperationCancelled()
+
+    def _retain_output(self, plan: OperationPlan, staged_file: tuple[int, int, int, int]) -> None:
+        assert self._source_identity is not None and self._destination_identity is not None
+        self.record.recoverable_output = StagedOutput(plan, self._source_identity, self._destination_identity, staged_file)
 
     def _verify_decode(self, info: MediaFile) -> None:
         args = [str(self.binaries.ffmpeg), '-hide_banner', '-nostdin', '-v', 'error', '-xerror',
                 '-i', str(info.path), '-map', '0:V?', '-map', '0:a?', '-f', 'null', '-']
         timeout = min(86_400, max(90, (info.duration or 0) * 4))
         result = run_cancellable_probe(args, self.cancel_event, timeout=timeout)
-        if result.returncode:
-            raise ValueError(f'Full decode failed: {result.stderr.strip()}')
+        detail = result.stderr.strip()
+        if result.returncode or detail:
+            raise OutputVerificationError(f'Full decode failed: {detail or f"FFmpeg exited {result.returncode}"}')
 
-    def _retry_size(self, actual_bytes: int) -> None:
+    def _retry_size(self, oversized: _Oversized) -> None:
         assert self.prepared is not None
         plan = self.prepared
-        corrected = tighten_target_size(plan, actual_bytes) if self._corrections < _MAX_CORRECTIONS else None
+        actual_bytes = oversized.actual_bytes
+        corrected = (tighten_target_size(plan, actual_bytes)
+                     if self._recovery is None and self._corrections < _MAX_CORRECTIONS else None)
         if corrected is None:
-            self._end(ValueError(f'Strict size limit failed: {actual_bytes:,} bytes exceeds {plan.target_size_bytes:,} bytes'))
+            self._end(OutputSizeLimitError(actual_bytes, plan.target_size_bytes))
             return
         if self.cancel_event.is_set():
             self._end(OperationCancelled())
@@ -272,7 +330,10 @@ class OperationTask(QObject):
         self._corrections += 1
         try:
             self._check_paths(plan)
-            plan.output.execution_path.unlink()
+            temporary = plan.output.execution_path
+            if temporary.is_symlink() or source_identity(temporary) != oversized.identity:
+                raise OutputVerificationError('Temporary output changed before size correction')
+            temporary.unlink()
             self.prepared = corrected
             command = self._first_command(corrected)
         except (OSError, ValueError) as error:
@@ -286,7 +347,7 @@ class OperationTask(QObject):
 
     def _published(self, result: tuple[MediaFile, str] | _Oversized) -> None:
         if isinstance(result, _Oversized):
-            self._retry_size(result.actual_bytes)
+            self._retry_size(result)
             return
         self.record.result, warning = result
         self.record.append_log(warning)
@@ -307,9 +368,13 @@ class OperationTask(QObject):
             message = f'{self.record.plan.operation.value.title()} cancelled.'
         else:
             self.record.transition(TaskStatus.FAILED)
-            message = report_failure(self.record.plan.operation.value.title(), error)
+            operation = self.record.plan.operation.value.title()
+            if isinstance(error, OutputVerificationError):
+                error = ApplicationError(f'{operation} output verification failed. {error}', str(error))
+            message = report_failure(operation, error)
         if self.record.partial_path is not None:
-            message += f'\nPartial output may remain: {self.record.partial_path}'
+            label = 'Staged output retained' if self.record.partial_path.is_file() else 'Staged output path'
+            message += f'\n{label}: {self.record.partial_path}'
         self.record.error = message
         self.record.stage = self.record.status.value
         self.record.append_log(message)

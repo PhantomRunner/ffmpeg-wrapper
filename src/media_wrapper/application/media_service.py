@@ -6,6 +6,7 @@ from media_wrapper.application.errors import use_case
 from media_wrapper.application.operation_service import prepare_command
 from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.media import MediaFile
+from media_wrapper.domain.operation_policy import default_stream_action
 from media_wrapper.domain.operations import (
     MediaOperation,
     OperationPlan,
@@ -34,12 +35,12 @@ class MediaService:
         source, destination = validate_remux_paths(source, destination, container)
         require_muxer(self.binaries.ffmpeg, container, Event())
         info = self.inspect(source)
-        if any(s.index is None for s in info.streams):
-            raise ValueError('Cannot remux streams without indices; inspect with a working FFprobe build')
+        if indices is None:
+            indices = tuple(s.index for s in info.streams if default_stream_action(s, container) != 'omit')
         plan = OperationPlan(MediaOperation.REMUX, info,
-                             tuple(StreamSelection(i) for i in (indices if indices is not None else tuple(s.index for s in info.streams if s.index is not None))),
+                             tuple(StreamSelection(i) for i in indices),
                              OutputTarget(destination, container), metadata_policy=metadata_policy, chapter_policy=chapter_policy)
-        # Legacy UI runner writes directly; staged publication arrives in M4/M5.
+        # This command-only API previews arguments for the requested destination.
         return prepare_command(self.binaries.ffmpeg, plan, staged=False)[1]
 
 

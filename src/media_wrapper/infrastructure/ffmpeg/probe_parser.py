@@ -23,12 +23,12 @@ def _integer(value: Any, minimum: int = 0) -> int | None:
         return None
 
 
-def _duration(value: Any) -> float | None:
+def _duration(value: Any, *, signed: bool = False) -> float | None:
     if isinstance(value, bool):
         return None
     try:
         result = float(value)
-        return result if math.isfinite(result) and result >= 0 else None
+        return result if math.isfinite(result) and (signed or result >= 0) else None
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -70,7 +70,8 @@ def parse_probe(path: Path, payload: Any) -> MediaFile:
         parsed_chapters.append(MediaChapter(_duration(chapter.get('start_time')), _duration(chapter.get('end_time')), _text(chapter_tags.get('title'))))
     return MediaFile(path, _text(fmt.get('format_name')) or 'unknown', _duration(fmt.get('duration')),
                      _integer(fmt.get('size')), parsed, _integer(fmt.get('bit_rate')),
-                     tuple((str(k), v) for k, v in tags.items() if isinstance(v, str)), tuple(parsed_chapters))
+                     tuple((str(k), v) for k, v in tags.items() if isinstance(v, str)), tuple(parsed_chapters),
+                     _duration(fmt.get('start_time'), signed=True))
 
 
 def _stream_duration(value: Any, tags: dict[str, Any]) -> float | None:

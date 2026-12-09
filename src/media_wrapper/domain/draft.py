@@ -8,6 +8,7 @@ from media_wrapper.domain.capabilities import GPU_ENCODERS
 from media_wrapper.domain.conversion import ConversionRequest
 from media_wrapper.domain.inspection import InspectionRecord, InspectionStatus
 from media_wrapper.domain.media import MediaFile
+from media_wrapper.domain.operation_policy import default_stream_action
 from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.remux import Container
 
@@ -37,11 +38,12 @@ class DraftOptions:
 
 
 def default_options(media: MediaFile, operation: MediaOperation) -> DraftOptions:
-    tracks = tuple((s.index, 'copy' if operation == MediaOperation.REMUX else
-                    {'video': 'libx264', 'audio': 'aac'}.get(s.kind, 'copy'))
+    container = Container.MATROSKA
+    video, audio = ('copy', 'copy') if operation == MediaOperation.REMUX else ('libx264', 'aac')
+    tracks = tuple((s.index, default_stream_action(s, container, video=video, audio=audio))
                    for s in media.streams if s.index is not None)
     request = ConversionRequest(media.path.with_name(f'{media.path.stem}_{operation.value}.mkv'),
-                                Container.MATROSKA, tracks, operation=operation,
+                                container, tracks, operation=operation,
                                 mode='quality' if operation == MediaOperation.COMPRESS else 'default',
                                 target_size_bytes=104857600 if operation != MediaOperation.REMUX else None)
     return DraftOptions(request)
@@ -327,7 +329,7 @@ class DraftState:
         options = target.options[operation]
         if name in ('video_encoder', 'audio_encoder'):
             kind = name.split('_')[0]
-            indices = {s.index for s in item.media.streams if s.kind == kind}
+            indices = {s.index for s in item.media.streams if s.kind == kind and not s.is_artwork}
             choices = [encoder for index, encoder in options.request.tracks if index in indices and encoder != 'omit']
             if not choices:
                 return None
@@ -348,7 +350,7 @@ class DraftState:
             modified = bool(current.preset_name and not preset_name)
             if name in ('video_encoder', 'audio_encoder'):
                 kind = name.split('_')[0]
-                indices = {s.index for s in item.media.streams if s.kind == kind}
+                indices = {s.index for s in item.media.streams if s.kind == kind and not s.is_artwork}
                 tracks = tuple((i, value if i in indices and encoder != 'omit' else encoder)
                                for i, encoder in current.request.tracks)
                 updated = replace(current, request=replace(current.request, tracks=tracks), preset_name=label, preset_modified=modified)

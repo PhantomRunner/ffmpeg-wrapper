@@ -6,10 +6,11 @@ def display(value: object | None) -> str:
     return 'unknown' if value is None else str(value)
 
 
-def stream_values(stream: MediaStream) -> tuple[str, ...]:
+def stream_values(stream: MediaStream, media: MediaFile | None = None) -> tuple[str, ...]:
     frame_size = f'{stream.width} × {stream.height}' if stream.width and stream.height else 'unknown'
     rate = str(stream.frame_rate) if stream.frame_rate is not None else 'unknown'
-    return (display(stream.index), stream.kind, stream.codec, display(stream.language), display(stream.bit_rate),
+    role = media.stream_role(stream) if media is not None else stream.kind
+    return (display(stream.index), role, stream.codec, display(stream.language), display(stream.bit_rate),
             frame_size, rate, display(stream.sample_rate), display(stream.channels), display(stream.channel_layout))
 
 
@@ -20,8 +21,8 @@ def format_inspection(info: MediaFile) -> str:
     if info.tags:
         lines.extend(['', 'Container metadata', *(f'  {key}: {value}' for key, value in info.tags)])
     for stream in info.streams:
-        values = stream_values(stream)
-        lines.extend(['', f'Stream {values[0]}: {stream.kind} / {stream.codec}',
+        values = stream_values(stream, info)
+        lines.extend(['', f'Stream {values[0]}: {values[1]} / {stream.codec}',
                       f'  Language: {values[3]}', f'  Bitrate: {values[4]} bit/s'])
         if stream.kind == 'video':
             lines.extend([f'  Frame size: {values[5]}', f'  Frame rate: {values[6]} fps'])

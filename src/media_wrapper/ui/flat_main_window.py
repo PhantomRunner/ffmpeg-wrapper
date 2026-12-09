@@ -470,7 +470,7 @@ class MainWindow(QMainWindow):
             initial = output.defaults.get(output.operation) or default_options(item.media, output.operation)
             if name in ('video_encoder', 'audio_encoder'):
                 kind = name.split('_')[0]
-                indices = {s.index for s in item.media.streams if s.kind == kind}
+                indices = {s.index for s in item.media.streams if s.kind == kind and not s.is_artwork}
                 value = next((encoder for index, encoder in initial.request.tracks if index in indices), 'copy')
             elif name == 'target_size' and initial.request.target_size is None:
                 self.draft.patch('target_size_bytes', initial.request.target_size_bytes, (output.id,))
@@ -808,7 +808,7 @@ class MainWindow(QMainWindow):
         def prepare_retries():
             from media_wrapper.application.batch_service import path_key
             protected = {path_key(path) for path in reserved}
-            plans, errors = [], []
+            plans, errors, recoveries = [], [], {}
             for record in records:
                 try:
                     stat = record.plan.media.path.stat()
@@ -817,18 +817,25 @@ class MainWindow(QMainWindow):
                     plan = cpu_retry_plan(record.plan) if cpu else record.plan
                     if path_key(plan.output.path) in protected:
                         raise ValueError('Another queued job reserves this destination.')
-                    plans.append(validate_queue_snapshot(binaries, plan))
+                    recovery = None if cpu else record.recoverable_output
+                    if recovery is not None and recovery.plan.output.execution_path.is_file():
+                        if plan.output.path.exists() or plan.output.path.is_symlink():
+                            raise ValueError('Destination already exists; choose a new filename.')
+                        plans.append(plan)
+                        recoveries[plan.output.path] = recovery
+                    else:
+                        plans.append(validate_queue_snapshot(binaries, plan))
                     protected.add(path_key(plan.output.path))
                 except Exception as error:  # noqa: BLE001 - retries are isolated per record
                     errors.append(f'{record.plan.media.path}: {error}')
-            return tuple(plans), tuple(errors)
+            return tuple(plans), tuple(errors), recoveries
         def ready(result):
-            plans, errors = result
+            plans, errors, recoveries = result
             if binaries != self.binaries or not set(self.controller.reserved()) <= set(reserved):
                 self.show_notice('The build or queue changed during retry validation. Retry again.')
                 return
             fingerprints = {r.plan.media.path: r.source_fingerprint for r in records}
-            self.controller.queue.add_many(plans, binaries, fingerprints=fingerprints)
+            self.controller.queue.add_many(plans, binaries, fingerprints=fingerprints, recoveries=recoveries)
             if errors:
                 self.show_text('Retry needs review', '\n\n'.join(errors))
         self.controller.service('retry', prepare_retries, ready)

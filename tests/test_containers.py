@@ -1,3 +1,4 @@
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -9,6 +10,7 @@ from test_operation_task import wait
 from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_task import OperationTask
 from media_wrapper.domain.containers import CONTAINERS
+from media_wrapper.domain.draft import default_options
 from media_wrapper.domain.media import MediaChapter, MediaFile, MediaStream
 from media_wrapper.domain.operation_policy import validate_plan
 from media_wrapper.domain.operations import (
@@ -16,6 +18,7 @@ from media_wrapper.domain.operations import (
     OperationPlan,
     OutputTarget,
     PlanValidationError,
+    PreservationPolicy,
     StreamSelection,
 )
 from media_wrapper.domain.preferences import Preferences
@@ -35,6 +38,47 @@ def test_muxer_parser_and_missing_selected_build(monkeypatch):
     monkeypatch.setattr('media_wrapper.infrastructure.ffmpeg.muxers.list_muxers', lambda *args: frozenset({'mp4'}))
     with pytest.raises(ValueError, match='webm is unavailable'):
         require_muxer(Path('/ffmpeg'), Container.WEBM, Event())
+
+
+@pytest.mark.parametrize(('container', 'codec', 'tag', 'message'), [
+    (Container.MOV, 'unknown', 'tmcd', None),
+    (Container.MP4, 'unknown', 'tmcd', 'Choose QuickTime MOV or Omit'),
+    (Container.MATROSKA, 'unknown', 'tmcd', 'Choose QuickTime MOV or Omit'),
+    (Container.MOV, 'bin_data', 'gpmd', None),
+    (Container.MP4, 'bin_data', 'gpmd', None),
+    (Container.MATROSKA, 'bin_data', 'gpmd', 'unsupported'),
+    (Container.MP4, 'bin_data', 'text', 'Preserve chapters'),
+    (Container.MOV, 'unknown', 'stts', 'unsupported'),
+])
+def test_explicit_data_tracks_are_checked_by_codec_and_tag(tmp_path, container, codec, tag, message):
+    media = MediaFile(tmp_path / 'source.mov', 'mov,mp4', streams=(
+        MediaStream(0, 'video', 'h264'), MediaStream(1, 'data', codec, codec_tag=tag),
+    ), chapters=(MediaChapter(0, 1, 'Clip'),))
+    target = OutputTarget(tmp_path / f'result{CONTAINERS[container].extension}', container)
+    plan = OperationPlan(MediaOperation.REMUX, media, (StreamSelection(0), StreamSelection(1)), target)
+    if message:
+        with pytest.raises(PlanValidationError, match=message):
+            validate_plan(plan)
+    else:
+        validate_plan(plan)
+
+
+@pytest.mark.parametrize(('operation', 'video', 'audio'), [
+    (MediaOperation.REMUX, 'copy', 'copy'),
+    (MediaOperation.CONVERT, 'libx264', 'aac'),
+    (MediaOperation.COMPRESS, 'libx264', 'aac'),
+])
+def test_draft_defaults_keep_all_audio_and_offer_data_for_opt_in(tmp_path, operation, video, audio):
+    media = MediaFile(tmp_path / 'source.mov', 'mov,mp4', streams=(
+        MediaStream(0, 'video', 'h264'), MediaStream(1, 'audio', 'aac'), MediaStream(2, 'audio', 'aac'),
+        MediaStream(3, 'data', codec_tag='tmcd'), MediaStream(4, 'data', 'bin_data', codec_tag='text'),
+        MediaStream(5, 'data', 'bin_data', codec_tag='gpmd'), MediaStream(6),
+        MediaStream(7, 'attachment', 'ttf'), MediaStream(8, 'video', 'png', dispositions=('attached_pic',)),
+    ), chapters=(MediaChapter(0, 1, 'Clip'),))
+    assert default_options(media, operation).request.tracks == (
+        (0, video), (1, audio), (2, audio), (3, 'omit'), (4, 'omit'), (5, 'omit'),
+        (6, 'omit'), (7, 'copy'), (8, 'omit'),
+    )
 
 
 @pytest.mark.parametrize('container,kind,codec', [
@@ -69,7 +113,6 @@ def test_registry_validation_extensions_and_preferences(tmp_path, container, kin
     (Container.WAV, 'pcm_s16le', 'audio'), (Container.FLAC, 'flac', 'audio'),
 ])
 def test_real_expanded_remux_verified_publication(sample, tmp_path, container, encoder, kind):
-    import subprocess
     binaries, _ = sample
     app = QApplication.instance() or QApplication([])
     assert CONTAINERS[container].muxer in list_muxers(binaries.ffmpeg, Event())
@@ -96,6 +139,35 @@ def test_real_expanded_remux_verified_publication(sample, tmp_path, container, e
     wait(app, lambda: bool(done))
     assert repeated.record.status == TaskStatus.FAILED
     assert destination.read_bytes() == before
+
+
+def test_real_remux_strips_metadata_and_preserves_selected_attachment(sample, tmp_path):
+    binaries, fixture = sample
+    app = QApplication.instance() or QApplication([])
+    source = tmp_path / 'attached.mkv'
+    font = tmp_path / 'subtitle-font.ttf'
+    font.write_bytes(bytes.fromhex('000100000000000000000000'))
+    subprocess.run([
+        str(binaries.ffmpeg), '-v', 'error', '-i', str(fixture.media.path), '-c', 'copy', '-attach', font.name,
+        '-metadata:s:t', 'mimetype=application/x-truetype-font', '-metadata:s:t', 'title=Font title',
+        '-n', str(source),
+    ], check=True, capture_output=True, timeout=15, cwd=tmp_path)
+    media = MediaService(binaries).inspect(source)
+    attachment, = [stream for stream in media.streams if stream.kind == 'attachment']
+    assert attachment.title == 'Font title'
+    target = OutputTarget(tmp_path / 'stripped.mkv', Container.MATROSKA)
+    selections = tuple(StreamSelection(stream.index) for stream in media.streams)
+    plan = OperationPlan(MediaOperation.REMUX, media, selections, target, metadata_policy=PreservationPolicy.STRIP)
+    task = OperationTask(TaskRecord(plan), binaries)
+    results = []
+    task.finished.connect(lambda *args: results.append(args))
+    task.start()
+    wait(app, lambda: bool(results))
+    assert task.record.status == TaskStatus.COMPLETED, task.record.log
+    actual, = [stream for stream in task.record.result.streams if stream.kind == 'attachment']
+    assert actual.codec == 'ttf'
+    assert actual.title is None
+    assert dict(actual.tags) == {'filename': font.name, 'mimetype': 'application/x-truetype-font'}
 
 
 def test_registry_ui_and_profile_roundtrip(tmp_path):

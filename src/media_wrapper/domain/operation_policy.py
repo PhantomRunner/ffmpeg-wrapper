@@ -3,7 +3,6 @@ import re
 from fractions import Fraction
 
 from media_wrapper.domain.capabilities import GPU_ENCODERS
-from media_wrapper.domain.codec_policy import ALLOWED
 from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.custom_options import validate_custom_options
 from media_wrapper.domain.media import MediaStream
@@ -46,6 +45,19 @@ _SDR_COLOR_VALUES = (
     ('primaries', {'bt709', 'bt470m', 'bt470bg', 'smpte170m', 'smpte240m', 'film', 'bt2020', 'smpte431', 'smpte432'}),
     ('range', {'tv', 'pc'}),
 )
+
+
+def default_stream_action(stream: MediaStream, container: Container, *, video: str = 'copy',
+                          audio: str = 'copy') -> str:
+    """Keep normal media tracks selected and require an explicit choice for data."""
+    spec = CONTAINERS[container]
+    if stream.index is None or stream.is_auxiliary_data:
+        return 'omit'
+    if stream.is_artwork:
+        return 'copy' if stream.codec in spec.artwork else 'omit'
+    if stream.kind == 'attachment':
+        return 'copy' if stream.codec in spec.codecs.get('attachment', ()) else 'omit'
+    return {'video': video, 'audio': audio}.get(stream.kind, 'copy')
 
 
 def video_pixel_format(stream: MediaStream, profile: EncodingProfile) -> str | None:
@@ -175,7 +187,7 @@ def validate_plan(plan: OperationPlan, available_encoders: frozenset[str] = froz
     indices = [s.index for s in plan.streams]
     if any(type(i) is not int or i < 0 for i in indices) or len(set(indices)) != len(indices):
         fail(ValidationCode.STREAM, 'Invalid or duplicate stream selection')
-    media_indices = [s.index for s in plan.media.streams]
+    media_indices = [s.index for s in plan.media.streams if s.index is not None]
     if len(set(media_indices)) != len(media_indices):
         fail(ValidationCode.STREAM, 'Ambiguous source stream indices')
     source = {s.index: s for s in plan.media.streams}
@@ -184,8 +196,8 @@ def validate_plan(plan: OperationPlan, available_encoders: frozenset[str] = froz
             fail(ValidationCode.STREAM, f'Missing stream {selection.index}')
         stream, profile = source[selection.index], selection.profile
         codec = stream.codec
-        if stream.is_artwork and not spec.artwork:
-            fail(ValidationCode.COMPATIBILITY, f'Stream {stream.index}: {spec.label} cannot preserve artwork without changing its role')
+        if stream.is_artwork and codec not in spec.artwork:
+            fail(ValidationCode.COMPATIBILITY, f'Stream {stream.index}: {spec.label} cannot preserve {codec} cover artwork. Choose Omit or a compatible output format.')
         if profile.encoder != 'copy':
             if plan.operation == MediaOperation.REMUX:
                 fail(ValidationCode.OPTION, 'Remux must copy every selected stream')
@@ -199,8 +211,18 @@ def validate_plan(plan: OperationPlan, available_encoders: frozenset[str] = froz
         _validate_profile(stream, profile)
         if profile.encoder.endswith('_vaapi') and not plan.hardware_device:
             fail(ValidationCode.OPTION, 'VAAPI requires an explicit tested render device')
-        if codec not in ALLOWED[plan.output.container].get(stream.kind, set()):
-            fail(ValidationCode.COMPATIBILITY, f'Stream {stream.index}: {stream.kind}/{codec} is unsupported in {plan.output.container.value}')
+        if stream.is_auxiliary_data:
+            if (stream.kind == 'data' and (codec, stream.codec_tag) in spec.data_streams):
+                continue
+            prefix = f'Stream {stream.index} ({plan.media.stream_role(stream)})'
+            if plan.media.is_chapter_track(stream):
+                fail(ValidationCode.COMPATIBILITY, f'{prefix}: choose Omit for this track and Preserve chapters to keep the chapters.')
+            if stream.is_timecode:
+                fail(ValidationCode.COMPATIBILITY, f'{prefix}: explicit timecode copy is unsupported in {spec.label}. Choose QuickTime MOV or Omit.')
+            tag = f'/{stream.codec_tag}' if stream.codec_tag else ''
+            fail(ValidationCode.COMPATIBILITY, f'{prefix}: {stream.kind}/{codec}{tag} is unsupported in {spec.label}. Choose Omit or a compatible output format.')
+        if codec not in spec.codecs.get(stream.kind, ()):
+            fail(ValidationCode.COMPATIBILITY, f'Stream {stream.index}: {stream.kind}/{codec} is unsupported in {spec.label}. Choose a compatible output format, a supported encoder, or Omit.')
     if spec.audio_only:
         streams = [source[s.index] for s in plan.streams]
         if sum(stream.kind == 'audio' for stream in streams) != 1 or any(
@@ -208,7 +230,7 @@ def validate_plan(plan: OperationPlan, available_encoders: frozenset[str] = froz
         ):
             fail(ValidationCode.COMPATIBILITY, f'{spec.label} supports at most one audio stream and only compatible cover artwork')
     if plan.two_pass:
-        video = [s for s in plan.streams if source[s.index].kind == 'video']
+        video = [s for s in plan.streams if source[s.index].kind == 'video' and not source[s.index].is_artwork]
         if len(video) != 1 or video[0].profile.encoder != 'libx264' or video[0].profile.bitrate is None or video[0].profile.crf is not None:
             fail(ValidationCode.OPTION, 'Two-pass encoding requires one bitrate-controlled libx264 video')
     suffix = CONTAINERS[plan.output.container].extension

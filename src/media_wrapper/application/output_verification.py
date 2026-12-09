@@ -10,74 +10,206 @@ from media_wrapper.domain.operations import (
 from media_wrapper.domain.remux import Container
 
 
-def verify_output(plan: OperationPlan, info: MediaFile) -> None:
+_QUICKTIME = {Container.MP4, Container.MOV}
+_COVER_AT_END = {Container.MP4, Container.M4A, Container.MP3, Container.FLAC}
+_METADATA_CONTAINERS = {*_QUICKTIME, Container.MATROSKA}
+_PROBE_FORMATS = {
+    Container.MP4: 'mov', Container.MOV: 'mov', Container.M4A: 'mov',
+    Container.MATROSKA: 'matroska', Container.WEBM: 'webm', Container.OPUS: 'ogg',
+}
+# These user tags round-trip in both the QuickTime and Matroska muxers. Muxer
+# identification, encoder statistics and codec-derived tags have their own rules.
+_COMMON_TAGS = {'title', 'artist', 'album', 'genre', 'comment', 'copyright'}
+# Encoders can consume semiplanar surfaces. The bitstream carries chroma and
+# depth; software decoders commonly return the equivalent planar format.
+_DECODED_PIXEL_FORMATS = {'nv12': 'yuv420p', 'p010le': 'yuv420p10le', 'p012le': 'yuv420p12le'}
+
+
+class OutputVerificationError(ValueError):
+    """The staged file failed a specific output contract."""
+
+
+class OutputSizeLimitError(OutputVerificationError):
+    def __init__(self, actual: int, maximum: int) -> None:
+        super().__init__(f'Strict size limit failed: {actual:,} bytes exceeds {maximum:,} bytes')
+        self.actual_bytes = actual
+
+
+def _expected_streams(plan: OperationPlan) -> tuple[tuple[MediaStream, EncodingProfile], ...]:
     sources = {stream.index: stream for stream in plan.media.streams}
-    expected = tuple((sources[s.index], s.profile) for s in plan.streams)
+    mapped = tuple((sources[selection.index], selection.profile) for selection in plan.streams)
+    if plan.output.container in _COVER_AT_END:
+        # FFprobe enumerates embedded cover images after the mapped tracks.
+        return tuple(sorted(mapped, key=lambda selection: selection[0].is_artwork))
+    return mapped
+
+
+def _expected_codec(source: MediaStream, profile: EncodingProfile) -> str:
+    return source.codec if profile.encoder == 'copy' else ENCODERS[profile.encoder][1]
+
+
+def _describe_stream(stream: MediaStream, codec: str) -> str:
+    tag = f' ({stream.codec_tag})' if stream.kind == 'data' and stream.codec_tag else ''
+    artwork = ' (cover artwork)' if stream.is_artwork else ''
+    return f'{stream.kind}/{codec}{tag}{artwork}'
+
+
+def stream_inventory(plan: OperationPlan, info: MediaFile) -> str:
+    expected = [f'  Stream {position}: {_describe_stream(source, _expected_codec(source, profile))} '
+                f'(input stream {source.index}, {profile.encoder})'
+                for position, (source, profile) in enumerate(_expected_streams(plan))]
+    actual = [f'  Stream {stream.index}: {_describe_stream(stream, stream.codec)}' for stream in info.streams]
+    return '\n'.join(['Expected mapped streams in order:', *expected, 'Actual FFprobe streams:', *actual])
+
+
+def verify_output(plan: OperationPlan, info: MediaFile) -> None:
+    if info.size_bytes is None or info.size_bytes <= 0:
+        raise OutputVerificationError('Invalid output size: FFprobe did not report a positive file size')
+    container = plan.output.container
+    probe_format = _PROBE_FORMATS.get(container, container.value)
+    if probe_format not in info.format_name.split(','):
+        _mismatch('Output container probe format', probe_format, info.format_name)
+    expected = _expected_streams(plan)
     actual = info.streams
-    if _generated_chapter_track(plan, info, len(expected)):
-        actual = actual[:-1]
-    if not info.size_bytes or len(actual) != len(expected):
-        raise ValueError('Output verification failed: selected stream count or size differs')
+    chapter_track = False
+    if (plan.output.container in _QUICKTIME and plan.chapter_policy == PreservationPolicy.PRESERVE
+            and plan.media.chapters and info.chapters):
+        # The muxer appends the chapter track to the mapped tracks, before cover art.
+        track_end = len(actual)
+        while track_end and actual[track_end - 1].is_artwork:
+            track_end -= 1
+        if track_end and _generated_chapter_track(info, actual[track_end - 1], expected):
+            actual = actual[:track_end - 1] + actual[track_end:]
+            chapter_track = True
+    _verify_chapters(plan, info, chapter_track)
+    if len(actual) != len(expected):
+        reason = 'Missing selected streams' if len(actual) < len(expected) else 'Unexpected output streams'
+        raise OutputVerificationError(f'{reason}: expected {len(expected)} mapped, found {len(actual)}')
     for (source, profile), stream in zip(expected, actual, strict=True):
         _verify_stream(plan, source, profile, stream)
-    _verify_duration(plan, expected, info)
-    if plan.chapter_policy == PreservationPolicy.STRIP and info.chapters:
-        raise ValueError('Output chapter removal verification failed')
-    if plan.chapter_policy == PreservationPolicy.PRESERVE and len(info.chapters) != len(plan.media.chapters):
-        raise ValueError('Output chapter count verification failed')
+    _verify_duration(plan, expected, actual, info)
+    _verify_metadata(plan, info)
+    if plan.target_size_bytes is not None and info.size_bytes > plan.target_size_bytes:
+        raise OutputSizeLimitError(info.size_bytes, plan.target_size_bytes)
 
 
-def _generated_chapter_track(plan: OperationPlan, info: MediaFile, expected_count: int) -> bool:
-    if (
-        plan.output.container not in {Container.MP4, Container.MOV}
-        or plan.chapter_policy != PreservationPolicy.PRESERVE
-        or not plan.media.chapters or not info.chapters or len(info.streams) != expected_count + 1
-    ):
+def _generated_chapter_track(info: MediaFile, stream: MediaStream,
+                             expected: tuple[tuple[MediaStream, EncodingProfile], ...]) -> bool:
+    if stream.dispositions or dict(stream.tags).get('handler_name') != 'SubtitleHandler':
         return False
-    stream = info.streams[-1]
-    return (stream.kind, stream.codec, stream.codec_tag) == ('data', 'bin_data', 'text')
+    if info.is_chapter_track(stream):
+        return True
+    # Without a playable track referring to the chapter text, some QuickTime
+    # files expose it as a subtitle instead.
+    return (all(source.kind == 'data' or source.is_artwork for source, _ in expected)
+            and (stream.kind, stream.codec, stream.codec_tag) == ('subtitle', 'mov_text', 'text'))
+
+
+def _verify_chapters(plan: OperationPlan, info: MediaFile, has_chapter_track: bool) -> None:
+    expected = plan.media.chapters if plan.chapter_policy == PreservationPolicy.PRESERVE else ()
+    if len(info.chapters) != len(expected):
+        raise OutputVerificationError(f'Chapter count: expected {len(expected)}, found {len(info.chapters)}')
+    titled = sum(bool(chapter.title) for chapter in expected)
+    shift = -(plan.media.start_time or 0)
+    for position, (source, actual) in enumerate(zip(expected, info.chapters, strict=True), 1):
+        for field in ('start', 'end'):
+            requested, measured = getattr(source, field), getattr(actual, field)
+            accepted = [requested] if requested is not None else []
+            if plan.output.container in _QUICKTIME:
+                # The QuickTime text track starts at zero. When no title samples
+                # exist FFprobe reads chapter starts and infers their end times.
+                if field == 'start' and has_chapter_track and source.title and (position == 1 or titled == 1):
+                    accepted.append(0.0)
+                if field == 'end' and position < len(expected) and expected[position].start is not None:
+                    accepted.append(expected[position].start)
+                if field == 'end' and has_chapter_track and source.title and titled == 1 and None not in (source.start, source.end):
+                    accepted.append(source.end - source.start)
+                if field == 'end' and position == len(expected) and not source.title and info.duration is not None:
+                    accepted.append(info.duration)
+            if accepted and (measured is None or all(
+                min(abs(value - measured), abs(value + shift - measured)) > 0.002 for value in accepted
+            )):
+                _mismatch(f'Chapter {position} {field} time', requested, measured)
+        if source.title != actual.title:
+            _mismatch(f'Chapter {position} title', source.title, actual.title)
+
+
+def _verify_metadata(plan: OperationPlan, info: MediaFile) -> None:
+    if plan.output.container not in _METADATA_CONTAINERS:
+        return
+    supported = _COMMON_TAGS if plan.output.container == Container.MOV else _COMMON_TAGS | {'composer'}
+    expected = {key.lower(): value for key, value in plan.media.tags if key.lower() in supported}
+    actual = {key.lower(): value for key, value in info.tags}
+    if plan.metadata_policy == PreservationPolicy.STRIP:
+        retained = sorted(supported & actual.keys())
+        if retained:
+            raise OutputVerificationError(f'Global metadata removal failed: retained {", ".join(retained)}')
+        return
+    for key, value in expected.items():
+        if actual.get(key) != value:
+            _mismatch(f'Global metadata {key}', value, actual.get(key))
+
+
+def _mismatch(field: str, expected: object, actual: object) -> None:
+    raise OutputVerificationError(f'{field}: expected {expected!r}, found {actual!r}')
 
 
 def _verify_stream(plan: OperationPlan, source: MediaStream, profile: EncodingProfile, actual: MediaStream) -> None:
-    codec = source.codec if profile.encoder == 'copy' else ENCODERS[profile.encoder][1]
+    codec = _expected_codec(source, profile)
+    label = f'Output stream {actual.index} (mapped input {source.index})'
     if (actual.kind, actual.codec) != (source.kind, codec):
-        raise ValueError(f'Output stream {actual.index} verification failed: expected {source.kind}/{codec}')
+        _mismatch(f'{label} type or codec', _describe_stream(source, codec), _describe_stream(actual, actual.codec))
     if source.is_artwork != actual.is_artwork:
-        raise ValueError('Output cover artwork verification failed')
+        _mismatch(f'{label} cover artwork disposition', source.is_artwork, actual.is_artwork)
+    if source.kind == 'data' and source.codec_tag != actual.codec_tag:
+        _mismatch(f'{label} data format', source.codec_tag, actual.codec_tag)
+    if source.kind == 'attachment':
+        for key in ('filename', 'mimetype'):
+            requested, measured = dict(source.tags).get(key), dict(actual.tags).get(key)
+            if requested is not None and requested != measured:
+                _mismatch(f'{label} attachment {key}', requested, measured)
+    if source.is_timecode:
+        timecode = dict(source.tags).get('timecode')
+        if timecode is not None and dict(actual.tags).get('timecode') != timecode:
+            _mismatch(f'{label} timecode', timecode, dict(actual.tags).get('timecode'))
     if source.kind == 'video' and not source.is_artwork:
-        _verify_video(source, profile, actual)
+        _verify_video(source, profile, actual, label)
     if source.kind == 'audio':
-        _verify_audio(source, profile, actual)
+        _verify_audio(source, profile, actual, label)
     if plan.metadata_policy == PreservationPolicy.STRIP:
+        if plan.output.container in _METADATA_CONTAINERS:
+            if source.title and actual.title == source.title and dict(actual.tags).get('title') == source.title:
+                raise OutputVerificationError(f'{label} retained its title after metadata removal')
+            if actual.language not in {None, 'und'}:
+                raise OutputVerificationError(f'{label} retained language {actual.language!r} after metadata removal')
         return
-    if plan.output.container in {Container.MATROSKA, Container.MP4, Container.MOV}:
+    if plan.output.container in _METADATA_CONTAINERS:
         if source.title and actual.title != source.title:
-            raise ValueError(f'Output stream {actual.index} title verification failed')
+            _mismatch(f'{label} title', source.title, actual.title)
         if source.language and len(source.language) == 3 and (actual.language or 'und') != source.language:
-            raise ValueError(f'Output stream {actual.index} language verification failed')
+            _mismatch(f'{label} language', source.language, actual.language)
     if plan.output.container == Container.MATROSKA and source.dispositions is not None:
         # Compare persistent flags known to the Matroska muxer.
         known = {'default', 'forced', 'hearing_impaired', 'visual_impaired', 'original', 'comment'}
         if set(source.dispositions) & known != set(actual.dispositions or ()) & known:
-            raise ValueError(f'Output stream {actual.index} disposition verification failed')
+            _mismatch(f'{label} dispositions', sorted(set(source.dispositions) & known),
+                      sorted(set(actual.dispositions or ()) & known))
 
 
-def _verify_video(source: MediaStream, profile: EncodingProfile, actual: MediaStream) -> None:
+def _verify_video(source: MediaStream, profile: EncodingProfile, actual: MediaStream, label: str) -> None:
     resolution = (profile.width, profile.height) if profile.width is not None else (source.width, source.height)
     if None not in resolution and (actual.width, actual.height) != resolution:
-        raise ValueError('Output resolution verification failed')
+        _mismatch(f'{label} resolution', resolution, (actual.width, actual.height))
     fps = profile.fps or source.frame_rate
-    if fps is not None and actual.frame_rate is not None:
-        delta = abs(actual.frame_rate - fps)
-        if delta > max(0.1, float(fps) * 0.015):
-            raise ValueError('Output frame rate verification failed')
-    if profile.pixel_format and not profile.encoder.endswith('_vaapi'):
-        requested = profile.pixel_format.replace('yuvj', 'yuv', 1)
-        measured = (actual.pixel_format or '').replace('yuvj', 'yuv', 1)
+    if fps is not None and (actual.frame_rate is None or abs(actual.frame_rate - fps) > max(0.1, float(fps) * 0.015)):
+        _mismatch(f'{label} frame rate', str(fps), str(actual.frame_rate))
+    if profile.pixel_format:
+        requested = _pixel_format(profile.pixel_format)
+        measured = _pixel_format(actual.pixel_format or '')
         if measured != requested:
-            raise ValueError('Output pixel format verification failed')
-    if not profile.pixel_format and (source.bit_depth or 0) > (actual.bit_depth or source.bit_depth or 0):
-        raise ValueError('Output bit depth verification failed')
+            _mismatch(f'{label} pixel format', profile.pixel_format, actual.pixel_format)
+    if not profile.pixel_format and source.bit_depth and (actual.bit_depth or 0) < source.bit_depth:
+        _mismatch(f'{label} minimum bit depth', source.bit_depth, actual.bit_depth)
     for field in COLOR_FIELDS:
         expected = getattr(profile, field) or getattr(source, field)
         observed = getattr(actual, field)
@@ -88,33 +220,47 @@ def _verify_video(source: MediaStream, profile: EncodingProfile, actual: MediaSt
             # Some muxers omit limited-range tagging for ordinary YUV.
             observed = 'tv'
         if expected and observed != expected:
-            raise ValueError(f'Output {field.replace("_", " ")} verification failed')
+            _mismatch(f'{label} {field.replace("_", " ")}', expected, observed)
 
 
-def _verify_audio(source: MediaStream, profile: EncodingProfile, actual: MediaStream) -> None:
+def _pixel_format(pixel_format: str) -> str:
+    return _DECODED_PIXEL_FORMATS.get(pixel_format, pixel_format).replace('yuvj', 'yuv', 1)
+
+
+def _verify_audio(source: MediaStream, profile: EncodingProfile, actual: MediaStream, label: str) -> None:
     rate = profile.sample_rate or source.sample_rate
     if rate is not None and rate != actual.sample_rate:
-        raise ValueError('Output sample rate verification failed')
+        _mismatch(f'{label} sample rate', rate, actual.sample_rate)
     channels = profile.channels or (None if profile.channel_layout else source.channels)
     if channels is not None and channels != actual.channels:
-        raise ValueError('Output channel count verification failed')
+        _mismatch(f'{label} channel count', channels, actual.channels)
     layout = profile.channel_layout or (None if profile.channels else source.channel_layout)
     if layout is not None and layout != actual.channel_layout:
-        raise ValueError('Output channel layout verification failed')
+        _mismatch(f'{label} channel layout', layout, actual.channel_layout)
 
 
-def _verify_duration(plan: OperationPlan, expected: tuple[tuple[MediaStream, EncodingProfile], ...], info: MediaFile) -> None:
-    selected_av = [stream for stream, _ in expected if stream.kind in {'audio', 'video'} and not stream.is_artwork]
-    if not selected_av:
+def _verify_duration(plan: OperationPlan, expected: tuple[tuple[MediaStream, EncodingProfile], ...],
+                     actual: tuple[MediaStream, ...], info: MediaFile) -> None:
+    selected = [(source, stream) for (source, _), stream in zip(expected, actual, strict=True)
+                if source.kind in {'audio', 'video'} and not source.is_artwork]
+    if not selected:
         return
-    source_av = [stream for stream in plan.media.streams if stream.kind in {'audio', 'video'} and not stream.is_artwork]
+    frame_intervals = [1 / source.frame_rate for source, _ in selected if source.frame_rate]
+    tolerance = max(0.25, 2 * max(frame_intervals, default=0))
+    measured = [(source, stream) for source, stream in selected if None not in (source.duration, stream.duration)]
+    for source, stream in measured:
+        if abs(source.duration - stream.duration) > tolerance:
+            _mismatch(f'Output stream {stream.index} (mapped input {source.index}) duration',
+                      source.duration, stream.duration)
+    if len(measured) == len(selected):
+        # An excluded data or subtitle track can outlast the selected program.
+        return
+    source_av_count = sum(stream.kind in {'audio', 'video'} and not stream.is_artwork for stream in plan.media.streams)
     duration = (
-        plan.media.duration if len(source_av) == len(selected_av)
-        else max((stream.duration for stream in selected_av if stream.duration is not None), default=None)
+        plan.media.duration if source_av_count == len(selected)
+        else max((source.duration for source, _ in selected if source.duration is not None), default=None)
     )
     if duration is None:
         return
-    frame_intervals = [1 / stream.frame_rate for stream in selected_av if stream.frame_rate]
-    tolerance = max(0.25, 2 * max(frame_intervals, default=0))
     if info.duration is None or abs(info.duration - duration) > tolerance:
-        raise ValueError(f'Output duration verification failed: expected {duration:.2f}s, actual {info.duration}s')
+        raise OutputVerificationError(f'Output duration: expected {duration:.2f}s, found {info.duration}s')

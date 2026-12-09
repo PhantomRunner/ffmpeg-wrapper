@@ -96,11 +96,12 @@ class MediaTimeline(QWidget):
                 grid_color.setAlpha(120)
                 self.scene.addLine(x, 25, x, 30 + 36 * len(media.streams), QPen(grid_color))
         for row, stream in enumerate(media.streams):
-            text = f'{stream.index}: {stream.kind} · {stream.codec} · {stream.language or "language unknown"}'
-            icon_name = {'video': 'video', 'audio': 'audio', 'subtitle': 'subtitles'}.get(stream.kind, 'file')
+            role = media.stream_role(stream)
+            text = f'{stream.index}: {role} · {stream.codec} · {stream.language or "language unknown"}'
+            icon_name = {'video': 'video', 'audio': 'audio', 'subtitle': 'subtitles'}.get(role, 'file')
             self.lanes.addItem(QListWidgetItem(icon(icon_name), text))
             if known:
-                color_name = {'video': 'accent', 'audio': 'success', 'subtitle': 'processing'}.get(stream.kind, 'secondary')
+                color_name = {'video': 'accent', 'audio': 'success', 'subtitle': 'processing'}.get(role, 'secondary')
                 lane_color = QColor(COLORS[color_name])
                 fill = QColor(lane_color)
                 fill.setAlpha(32)

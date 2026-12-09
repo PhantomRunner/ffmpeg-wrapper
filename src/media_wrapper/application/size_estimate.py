@@ -20,7 +20,7 @@ def estimate_output(media: MediaFile, request: ConversionRequest) -> str:
     for selection in plan.streams:
         source, profile = sources[selection.index], selection.profile
         rate = source.bit_rate if profile.encoder == 'copy' else profile.bitrate
-        if source.kind not in ('video', 'audio') or rate is None or rate <= 0:
+        if rate is None or rate <= 0:
             return 'Estimate unavailable: every selected stream needs a known bitrate.'
         total += rate
     if not plan.streams:
@@ -28,7 +28,7 @@ def estimate_output(media: MediaFile, request: ConversionRequest) -> str:
     size = total * duration / 8 / .98 / 1048576
     result = f'Estimated output: {size:.1f} MiB (2% muxing reserve; actual size may differ).'
     if plan.two_pass:
-        video = next(s for s in plan.streams if sources[s.index].kind == 'video')
+        video = next(s for s in plan.streams if s.profile.encoder == 'libx264')
         result += f' Two-pass video: {video.profile.bitrate / 1000:.0f} kb/s.'
     return result
 

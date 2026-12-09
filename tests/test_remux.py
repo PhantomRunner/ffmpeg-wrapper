@@ -18,7 +18,7 @@ def test_command_preserves_paths_and_selection(tmp_path):
                            (Stream(2, 'video', 'h264'), Stream(4, 'audio', 'aac')))
     assert build_remux_command(Path('ffmpeg'), request) == [
         'ffmpeg', '-hide_banner', '-nostdin', '-n', '-i', str(source),
-        '-map', '0:2', '-map', '0:4', '-c', 'copy', '-f', 'mp4', str(destination)]
+        '-map', '0:2', '-map', '0:4', '-c', 'copy', '-write_tmcd', '0', '-f', 'mp4', str(destination)]
 
 
 @pytest.mark.parametrize('streams', [(), (Stream(-1, 'audio', 'aac'),),
@@ -63,7 +63,7 @@ def test_unsupported_stream_is_not_silently_dropped(service, tmp_path, monkeypat
     monkeypatch.setattr(svc, 'inspect', lambda path: MediaFile(path, 'mkv', None, None,
                         (MediaStream(0, 'attachment', 'ttf'),)))
     with pytest.raises(ApplicationError, match='Stream 0'):
-        svc.prepare_remux(source, tmp_path/'out.mp4', Container.MP4)
+        svc.prepare_remux(source, tmp_path/'out.mp4', Container.MP4, (0,))
 
 
 def test_all_streams_are_mapped(service, tmp_path):

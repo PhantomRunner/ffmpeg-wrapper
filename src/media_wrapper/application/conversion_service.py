@@ -32,7 +32,7 @@ def profile_for_stream(request: ConversionRequest, stream: MediaStream, encoder:
     kind = stream.kind
     fps = Fraction(request.fps) if request.fps.strip() else None
     if encoder == 'copy':
-        if kind == 'video' and any(v is not None for v in (request.width, request.height, fps)):
+        if kind == 'video' and not stream.is_artwork and any(v is not None for v in (request.width, request.height, fps)):
             raise ValueError('Choose a video encoder to change resolution or FPS')
         return EncodingProfile()
     if kind == 'audio':

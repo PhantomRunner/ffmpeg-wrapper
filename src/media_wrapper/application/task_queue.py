@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from media_wrapper.application.hardware_selection import cpu_retry_plan
 from media_wrapper.application.operation_task import OperationTask
 from media_wrapper.domain.operations import OperationPlan
-from media_wrapper.domain.tasks import RETRYABLE, TERMINAL, TaskRecord, TaskStatus
+from media_wrapper.domain.tasks import RETRYABLE, TERMINAL, StagedOutput, TaskRecord, TaskStatus
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
 from media_wrapper.infrastructure.queue_store import QueueStore
 
@@ -95,7 +95,8 @@ class TaskQueue(QObject):
             raise OSError(self.persistence_error or 'The queue is closed.')
         return records[0]
 
-    def add_many(self, plans: tuple[OperationPlan, ...], binaries: Binaries, *, fingerprints=None) -> tuple[TaskRecord, ...]:
+    def add_many(self, plans: tuple[OperationPlan, ...], binaries: Binaries, *, fingerprints=None,
+                 recoveries: dict[Path, StagedOutput] | None = None) -> tuple[TaskRecord, ...]:
         """Insert an immutable batch in one transaction, then notify the views."""
         if not plans or self.persistence_error or (self._storage_requested and self._store is None):
             return ()
@@ -103,6 +104,7 @@ class TaskQueue(QObject):
         for record in records:
             record.binary_version = binaries.version
             record.source_fingerprint = (fingerprints or {}).get(record.plan.media.path)
+            record.recoverable_output = (recoveries or {}).get(record.plan.output.path)
             if self._store is not None:
                 record.log_path = self._store.log_path(record.id)
                 if record.source_fingerprint is None:
@@ -262,14 +264,19 @@ class TaskQueue(QObject):
 
     def retry(self, task_id: str) -> TaskRecord:
         record, binaries = self._retry_context(task_id)
-        return self._retry_attempt(record, record.plan, binaries)
+        recovery = record.recoverable_output
+        if recovery is not None and not recovery.plan.output.execution_path.is_file():
+            recovery = None
+        return self._retry_attempt(record, record.plan, binaries, recovery)
 
     def retry_cpu(self, task_id: str) -> TaskRecord:
         record, binaries = self._retry_context(task_id)
         return self._retry_attempt(record, cpu_retry_plan(record.plan), binaries)
 
-    def _retry_attempt(self, record: TaskRecord, plan: OperationPlan, binaries: Binaries) -> TaskRecord:
-        items = self.add_many((plan,), binaries, fingerprints={plan.media.path: record.source_fingerprint})
+    def _retry_attempt(self, record: TaskRecord, plan: OperationPlan, binaries: Binaries,
+                       recovery: StagedOutput | None = None) -> TaskRecord:
+        items = self.add_many((plan,), binaries, fingerprints={plan.media.path: record.source_fingerprint},
+                              recoveries={plan.output.path: recovery} if recovery is not None else None)
         if not items:
             raise OSError(self.persistence_error or 'The queue is closed.')
         return items[0]

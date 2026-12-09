@@ -22,8 +22,13 @@ def test_all_inspection_details_and_real_indices():
 
 def test_stream_selection_uses_indices_and_clears_with_file():
     model = DesktopViewModel()
-    model._inspected(MediaFile(Path('test.mkv'), streams=(MediaStream(4), MediaStream(7), MediaStream(None))))
+    model._inspected(MediaFile(Path('test.mkv'), streams=(
+        MediaStream(4, 'video', 'h264'), MediaStream(7, 'audio', 'aac'),
+        MediaStream(9, 'data', codec_tag='tmcd'), MediaStream(None),
+    )))
     assert model.state.selected_streams == (4, 7)
+    model.select_streams((7, 9))
+    assert model.state.selected_streams == (7, 9)
     model.select_streams((7,))
     assert model.state.selected_streams == (7,)
     model.select_streams((0,))

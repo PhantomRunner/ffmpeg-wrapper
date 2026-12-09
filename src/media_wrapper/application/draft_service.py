@@ -207,7 +207,8 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
             warnings = list(operation_warnings(validated))
             if excluded:
                 warnings.append('Excluded tracks: ' + ', '.join(
-                    f'#{track.index} {track.title or track.kind}' for track in media.streams if track.index in excluded))
+                    f'#{track.index} {media.stream_role(track)}' + (f' ({track.title})' if track.title else '')
+                    for track in media.streams if track.index in excluded))
             validation = FileValidation(source.path, destination, request.container.value,
                                         operation.value,
                                         tuple(f'Stream {s.index}: {s.profile.encoder}' for s in validated.streams),

@@ -128,7 +128,7 @@ class FilesView(QWidget):
                         checkbox.setData(Qt.ItemDataRole.UserRole, stream.index)
                         checkbox.setFlags(Qt.ItemFlag.ItemIsEnabled | (Qt.ItemFlag.ItemIsUserCheckable if stream.index is not None else Qt.ItemFlag.NoItemFlags))
                         self.stream_table.setItem(row, 0, checkbox)
-                        for column, value in enumerate(stream_values(stream), 1):
+                        for column, value in enumerate(stream_values(stream, media), 1):
                             item = QTableWidgetItem(value)
                             item.setToolTip(stream.title or stream.codec_long_name or value)
                             self.stream_table.setItem(row, column, item)
@@ -231,7 +231,7 @@ class RemuxView(QScrollArea):
         with QSignalBlocker(self.tracks):
             self.tracks.clear()
             for stream in media.streams if media else ():
-                item = QListWidgetItem(f'{stream.index}: {stream.kind} / {stream.codec} / {stream.language or "unknown language"}')
+                item = QListWidgetItem(f'{stream.index}: {media.stream_role(stream)} / {stream.codec} / {stream.language or "unknown language"}')
                 item.setData(Qt.ItemDataRole.UserRole, stream.index)
                 item.setFlags(Qt.ItemFlag.ItemIsEnabled | (Qt.ItemFlag.ItemIsUserCheckable if stream.index is not None else Qt.ItemFlag.NoItemFlags))
                 item.setCheckState(Qt.CheckState.Checked if stream.index in selected else Qt.CheckState.Unchecked)

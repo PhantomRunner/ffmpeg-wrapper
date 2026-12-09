@@ -668,7 +668,7 @@ class SettingsInspector(QWidget):
             tracks += ' (' + ', '.join(audio_labels) + ')'
         for stream in source.media.streams:
             action = actions.get(stream.index, 'omit')
-            if action == 'omit' or stream.kind not in ('video', 'audio'):
+            if action == 'omit' or stream.kind not in ('video', 'audio') or stream.is_artwork:
                 continue
             control = self.fields[f'{stream.kind}_encoder'].control
             choice = control.findData(action)
@@ -693,14 +693,16 @@ class SettingsInspector(QWidget):
         self.stream_output, self.stream_request = output, request
         self.tracks.setRowCount(len(item.media.streams) if item else 0)
         for row, stream in enumerate(item.media.streams if item else ()):
-            cell = QTableWidgetItem(f'{stream.index}: {stream.title or stream.kind} / {stream.codec} / {stream.language or "und"}')
+            role = item.media.stream_role(stream)
+            label = f'{stream.title} ({role})' if stream.title and role != stream.kind else stream.title or role
+            cell = QTableWidgetItem(f'{stream.index}: {label} / {stream.codec} / {stream.language or "und"}')
             cell.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
             self.tracks.setItem(row, 0, cell)
             combo = ReadableComboBox()
             combo.addItem('Exclude' if self.progressive else 'Omit', 'omit')
             if stream.index is not None:
                 combo.addItem('Copy', 'copy')
-                if operation != MediaOperation.REMUX:
+                if operation != MediaOperation.REMUX and not stream.is_artwork:
                     for encoder, (kind, _) in ENCODERS.items():
                         if kind == stream.kind and encoder not in GPU_ENCODERS and (not capabilities or encoder in capabilities.build.encoders):
                             combo.addItem(f'Convert to {encoder}' if self.progressive else encoder, encoder)

@@ -71,7 +71,7 @@ def test_deterministic_copy_command(plan, monkeypatch):
     monkeypatch.setattr(Path, 'resolve', lambda *a, **k: pytest.fail('Builder accessed filesystem'))
     expected = ['ffmpeg', '-hide_banner', '-nostdin', '-n', '-i', str(plan.media.path),
                 '-map', '0:2', '-c', 'copy', '-map_metadata', '0', '-map_chapters', '0',
-                '-map_metadata:s:0', '0:s:2', '-f', 'mp4', str(plan.output.path)]
+                '-map_metadata:s:0', '0:s:2', '-write_tmcd', '0', '-f', 'mp4', str(plan.output.path)]
     assert CommandBuilder().build(Path('ffmpeg'), plan) == expected
     assert CommandBuilder().build(Path('ffmpeg'), plan) == expected
 

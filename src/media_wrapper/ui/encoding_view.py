@@ -21,6 +21,7 @@ from media_wrapper.domain.capabilities import CapabilityReport
 from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.encoding_presets import PRESETS
 from media_wrapper.domain.media import MediaFile
+from media_wrapper.domain.operation_policy import default_stream_action
 from media_wrapper.domain.operations import MediaOperation, PreservationPolicy
 from media_wrapper.domain.remux import Container
 from media_wrapper.ui.widgets.combo_box import ReadableComboBox
@@ -303,8 +304,9 @@ class EncodingView(QScrollArea):
         self.video_height.setValue(0)
         self.fps.clear()
         for stream, combo in zip(self._media.streams, self._encoders, strict=True):
-            encoder = ('aac' if stream.kind == 'audio' else 'omit') if preset.video_encoder is None else (
-                preset.video_encoder if stream.kind == 'video' else 'aac' if stream.kind == 'audio' else 'copy')
+            encoder = default_stream_action(stream, Container(preset.container), video=preset.video_encoder or 'omit', audio='aac')
+            if preset.video_encoder is None and stream.kind != 'audio':
+                encoder = 'omit'
             combo.setCurrentText(encoder)
         self.note.setText('Preset applied. Review and edit every track and setting. Audio-only presets explicitly omit non-audio tracks. Encoder availability and container compatibility are checked before execution.')
         self.clear_preview()
@@ -373,15 +375,18 @@ class EncodingView(QScrollArea):
             self.destination.clear()
             self.update_estimate()
             return
-        suffix = CONTAINERS[Container(self.container.currentData())].extension
+        container = Container(self.container.currentData())
+        suffix = CONTAINERS[container].extension
         self.destination.setText(str(media.path.with_name(media.path.stem + '_' + self.title.lower() + suffix)))
         for row, stream in enumerate(media.streams):
-            self.tracks.setItem(row, 0, QTableWidgetItem(f'{stream.index}: {stream.kind} / {stream.codec}'))
+            self.tracks.setItem(row, 0, QTableWidgetItem(f'{stream.index}: {media.stream_role(stream)} / {stream.codec}'))
             combo = ReadableComboBox()
-            options = {'video': ['libx264', 'libx265', 'ffv1'], 'audio': ['aac', 'pcm_s16le'],
-                       'subtitle': ['mov_text', 'srt', 'ass']}.get(stream.kind, [])
+            options = [] if stream.is_artwork else {
+                'video': ['libx264', 'libx265', 'ffv1'], 'audio': ['aac', 'pcm_s16le'],
+                'subtitle': ['mov_text', 'srt', 'ass'],
+            }.get(stream.kind, [])
             combo.addItems(['copy', 'omit', *options])
-            combo.setCurrentText({'video': 'libx264', 'audio': 'aac'}.get(stream.kind, 'copy'))
+            combo.setCurrentText(default_stream_action(stream, container, video='libx264', audio='aac'))
             combo.currentIndexChanged.connect(self.clear_preview)
             self.tracks.setCellWidget(row, 1, combo)
             self._encoders.append(combo)

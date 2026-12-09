@@ -40,22 +40,23 @@ def size_limit(value: str, unit: str, media: MediaFile) -> int:
     return int(cap)
 
 
-def _audio_rate(plan: OperationPlan) -> int:
+def _fixed_rate(plan: OperationPlan) -> int:
     sources = {s.index: s for s in plan.media.streams}
-    audio_rate = 0
+    fixed_rate = 0
     for selection in plan.streams:
         stream = sources.get(selection.index)
         if stream is None:
             raise PlanValidationError(ValidationCode.STREAM, 'Target size references a missing stream')
         if stream.kind == 'video' and not stream.is_artwork:
             continue
-        if stream.kind != 'audio':
-            raise PlanValidationError(ValidationCode.OPTION, 'Target size requires measurable video/audio streams')
         rate = stream.bit_rate if selection.profile.encoder == 'copy' else selection.profile.bitrate
         if rate is None or rate <= 0 or selection.profile.audio_quality is not None:
-            raise PlanValidationError(ValidationCode.OPTION, 'Target size needs known audio bitrates; choose an audio bitrate or remove the track')
-        audio_rate += rate
-    return audio_rate
+            if stream.kind == 'audio':
+                raise PlanValidationError(ValidationCode.OPTION, 'Target size needs known audio bitrates; choose an audio bitrate or remove the track')
+            role = plan.media.stream_role(stream)
+            raise PlanValidationError(ValidationCode.OPTION, f'Target size needs a known bitrate for stream {stream.index} ({role}). Choose another rate control mode or Omit this track.')
+        fixed_rate += rate
+    return fixed_rate
 
 
 def _set_video_rate(plan: OperationPlan, rate: int) -> OperationPlan:
@@ -73,13 +74,13 @@ def apply_target_size(plan: OperationPlan) -> OperationPlan:
         raise PlanValidationError(ValidationCode.OPTION, 'Target size needs a known positive duration')
     if type(cap) is not int or cap <= 0:
         raise PlanValidationError(ValidationCode.OPTION, 'Target size must be a positive byte count')
-    rate = int(cap * 8 * (1 - MUX_HEADROOM) / duration - _audio_rate(plan))
+    rate = int(cap * 8 * (1 - MUX_HEADROOM) / duration - _fixed_rate(plan))
     source = {s.index: s for s in plan.media.streams}
-    video = [s for s in plan.streams if source[s.index].kind == 'video']
+    video = [s for s in plan.streams if source[s.index].kind == 'video' and not source[s.index].is_artwork]
     if len(video) != 1 or video[0].profile.encoder != 'libx264':
         raise PlanValidationError(ValidationCode.OPTION, 'Target size requires libx264 two-pass encoding and exactly one selected video')
     if rate < MIN_VIDEO_RATE:
-        raise PlanValidationError(ValidationCode.OPTION, 'Target size is too small for the duration and audio bitrate')
+        raise PlanValidationError(ValidationCode.OPTION, 'Target size is too small for the duration and selected stream bitrates')
     return _set_video_rate(plan, rate)
 
 
@@ -92,7 +93,7 @@ def tighten_target_size(plan: OperationPlan, actual_bytes: int) -> OperationPlan
     rate = selection.profile.bitrate
     if rate is None or rate <= MIN_VIDEO_RATE:
         return None
-    fixed = _audio_rate(plan) * duration / 8
+    fixed = _fixed_rate(plan) * duration / 8
     if actual_bytes <= fixed or cap <= fixed:
         return None
     ratio = (cap - fixed) / (actual_bytes - fixed) * 0.97

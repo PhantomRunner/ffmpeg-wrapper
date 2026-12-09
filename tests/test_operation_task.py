@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QApplication
 
 from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_task import OperationTask
+from media_wrapper.application.task_queue import TaskQueue
 from media_wrapper.domain.operations import (
     OutputTarget,
     StreamSelection,
@@ -120,6 +121,52 @@ def test_destination_appearing_at_publication_is_preserved(sample, monkeypatch):
     assert task.record.partial_path.is_file()
     assert plan.output.path.read_bytes() == b'other application'
     assert task.record.result is None
+
+
+def test_retry_revalidates_finished_encode_without_rerunning_ffmpeg(sample, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    binaries, plan = sample
+    real_publish = publish_output
+
+    def blocked(*_):
+        raise PermissionError('temporary publication failure')
+
+    path = 'media_wrapper.application.operation_task.publish_output'
+    monkeypatch.setattr(path, blocked)
+    queue = TaskQueue()
+    first = queue.add(plan, binaries)
+    queue.start()
+    wait(app, lambda: not queue.running)
+    assert first.status == TaskStatus.FAILED
+    retained = first.partial_path.read_bytes()
+    assert len(first.commands) == 1 and not plan.output.path.exists()
+
+    monkeypatch.setattr(path, real_publish)
+    second = queue.retry(first.id)
+    queue.start()
+    wait(app, lambda: not queue.running)
+    assert second.status == TaskStatus.COMPLETED, second.log
+    assert not second.commands and second.partial_path == first.partial_path
+    assert plan.output.path.read_bytes() == retained
+
+
+def test_staged_file_changed_during_publication_preparation_is_rejected(sample):
+    app = QApplication.instance() or QApplication([])
+    binaries, plan = sample
+    task = OperationTask(TaskRecord(plan), binaries)
+
+    def change_staged_file(temporary, _destination, _info):
+        with temporary.open('ab') as staged:
+            staged.write(b'changed after verification')
+
+    task.record.before_publication = change_staged_file
+    results = []
+    task.finished.connect(lambda *r: results.append(r))
+    task.start()
+    wait(app, lambda: bool(results))
+    assert task.record.status == TaskStatus.FAILED
+    assert 'Staged output changed during verification' in task.record.failure_detail
+    assert not plan.output.path.exists() and task.record.partial_path.is_file()
 
 
 @pytest.mark.parametrize('mode', ['crash', 'cancel', 'invalid_output'])

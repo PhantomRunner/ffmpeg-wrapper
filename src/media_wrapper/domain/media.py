@@ -40,6 +40,14 @@ class MediaStream:
         return self.dispositions is not None and 'attached_pic' in self.dispositions
 
     @property
+    def is_timecode(self) -> bool:
+        return self.kind == 'data' and self.codec_tag == 'tmcd'
+
+    @property
+    def is_auxiliary_data(self) -> bool:
+        return self.kind not in {'video', 'audio', 'subtitle', 'attachment'}
+
+    @property
     def frame_rate(self) -> Fraction | None:
         return self.average_frame_rate or self.nominal_frame_rate
 
@@ -61,3 +69,20 @@ class MediaFile:
     bit_rate: int | None = None
     tags: tuple[tuple[str, str], ...] = ()
     chapters: tuple[MediaChapter, ...] = ()
+    start_time: float | None = None
+
+    def is_chapter_track(self, stream: MediaStream) -> bool:
+        # FFprobe exposes the chapter representation of some MOV-family files as data.
+        return (bool(self.chapters) and 'mov' in self.format_name.split(',')
+                and (stream.kind, stream.codec, stream.codec_tag) == ('data', 'bin_data', 'text'))
+
+    def stream_role(self, stream: MediaStream) -> str:
+        if stream.is_artwork:
+            return 'cover artwork'
+        if stream.is_timecode:
+            return 'timecode'
+        if self.is_chapter_track(stream):
+            return 'chapter data'
+        if stream.is_auxiliary_data:
+            return 'auxiliary data' if stream.kind == 'data' else 'unknown'
+        return stream.kind

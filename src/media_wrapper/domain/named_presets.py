@@ -9,7 +9,7 @@ from pathlib import Path
 
 from media_wrapper.domain.conversion import ConversionRequest
 from media_wrapper.domain.draft import MIXED
-from media_wrapper.domain.operation_policy import ENCODERS
+from media_wrapper.domain.operation_policy import ENCODERS, default_stream_action
 from media_wrapper.domain.operations import EncodingProfile, MediaOperation
 from media_wrapper.domain.profile_document import parse_profile, profile_payload
 from media_wrapper.domain.remux import Container
@@ -215,7 +215,12 @@ def _capture_outputs(draft, name, category):
 def _resolve_track_rules(media, preset):
     streams = tuple(stream for stream in media.streams if stream.index is not None)
     policies = dict(preset.streams)
-    tracks = {stream.index: policies.get(stream.kind, 'copy') for stream in streams}
+    container = dict(preset.settings).get('container', Container.MATROSKA)
+    tracks = {
+        stream.index: (default_stream_action(stream, container) if stream.is_artwork
+                       else policies.get(stream.kind, default_stream_action(stream, container)))
+        for stream in streams
+    }
     profiles, matched = {}, set()
     for rule in preset.track_rules:
         candidates = [stream for stream in streams if stream.kind == rule.kind]
@@ -234,7 +239,8 @@ def _resolve_track_rules(media, preset):
             profiles[index] = rule.profile
     if preset.variant == 'resolve-windows':
         for stream in streams:
-            if (stream.kind == 'video' and stream.codec == 'h264' and stream.pixel_format == 'yuv420p'
+            if (stream.kind == 'video' and not stream.is_artwork
+                    and stream.codec == 'h264' and stream.pixel_format == 'yuv420p'
                     and stream.profile in {'Baseline', 'Constrained Baseline', 'Main', 'High'}):
                 tracks[stream.index] = 'copy'
     return tuple(tracks.items()), tuple(profiles.items())

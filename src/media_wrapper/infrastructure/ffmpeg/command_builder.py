@@ -12,6 +12,12 @@ from media_wrapper.domain.operations import OperationPlan, PreservationPolicy
 from media_wrapper.domain.remux import Container, RemuxRequest
 
 
+def _muxer_options(container: Container) -> list[str]:
+    # The MOV family can turn copied metadata into an extra tmcd track. This
+    # option only controls synthesis; an explicitly mapped timed track is copied.
+    return ['-write_tmcd', '0'] if container in {Container.MP4, Container.MOV} else []
+
+
 def build_remux_command(ffmpeg: Path, request: RemuxRequest) -> list[str]:
     if not isinstance(request.container, Container):
         raise TypeError('Unsupported container')
@@ -24,7 +30,8 @@ def build_remux_command(ffmpeg: Path, request: RemuxRequest) -> list[str]:
     args = [str(ffmpeg), '-hide_banner', '-nostdin', '-n', '-i', str(request.source.absolute())]
     for stream in request.streams:
         args.extend(['-map', f'0:{stream.index}'])
-    args.extend(['-c', 'copy', '-f', CONTAINERS[request.container].muxer, str(request.destination.absolute())])
+    args.extend(['-c', 'copy', *_muxer_options(request.container), '-f', CONTAINERS[request.container].muxer,
+                 str(request.destination.absolute())])
     return args
 
 
@@ -77,19 +84,27 @@ class CommandBuilder:
                 ):
                     if value is not None:
                         args.extend([f'-{flag}:{position}', str(value)])
-        args.extend(['-map_metadata', '0' if plan.metadata_policy == PreservationPolicy.PRESERVE else '-1',
-                     '-map_chapters', '0' if plan.chapter_policy == PreservationPolicy.PRESERVE else '-1'])
+        # A bare negative metadata map also disables automatic chapter metadata copying.
+        args.extend(['-map_metadata', '0'] if plan.metadata_policy == PreservationPolicy.PRESERVE
+                    else ['-map_metadata:g', '-1'])
+        args.extend(['-map_chapters', '0' if plan.chapter_policy == PreservationPolicy.PRESERVE else '-1'])
         for position, selection in enumerate(plan.streams):
             mapped = source[selection.index]
             keep_metadata = plan.metadata_policy == PreservationPolicy.PRESERVE
             args.extend([f'-map_metadata:s:{position}', f'0:s:{selection.index}' if keep_metadata else '-1'])
+            if mapped.kind == 'attachment' and not keep_metadata:
+                tags = dict(mapped.tags)
+                for key in ('filename', 'mimetype'):
+                    if key in tags:
+                        args.extend([f'-metadata:s:{position}', f'{key}={tags[key]}'])
             if mapped.dispositions is not None:
                 args.extend([f'-disposition:{position}', '+'.join(mapped.dispositions) or '0'])
             if mapped.title and keep_metadata and plan.output.container in {Container.MOV, Container.MP4, Container.M4A}:
                 args.extend([f'-metadata:s:{position}', f'handler_name={mapped.title}'])
         for flag, value in plan.custom_options:
             args.extend([flag, value])
-        args.extend(['-f', CONTAINERS[plan.output.container].muxer, str(plan.output.execution_path)])
+        args.extend([*_muxer_options(plan.output.container), '-f', CONTAINERS[plan.output.container].muxer,
+                     str(plan.output.execution_path)])
         return args
 
     def build_passes(self, ffmpeg: Path, plan: OperationPlan, available_encoders: frozenset[str],
@@ -98,6 +113,8 @@ class CommandBuilder:
         if not plan.two_pass:
             return [command]
         position = next(i for i, s in enumerate(plan.streams) if s.profile.encoder == 'libx264')
-        first = command[:-3] + [f'-pass:{position}', '1', f'-passlogfile:{position}', str(passlog), '-f', 'null', os.devnull]
+        muxer_start = -3 - len(_muxer_options(plan.output.container))
+        first = command[:muxer_start] + [f'-pass:{position}', '1', f'-passlogfile:{position}',
+                                         str(passlog), '-f', 'null', os.devnull]
         second = command[:-3] + [f'-pass:{position}', '2', f'-passlogfile:{position}', str(passlog)] + command[-3:]
         return [first, second]
