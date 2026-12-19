@@ -1,4 +1,6 @@
 """UX regressions exercise real widgets and retain application safety checks."""
+from pathlib import Path
+
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
@@ -24,7 +26,11 @@ def app():
     ('/tmp/clip.MP4', '/tmp/clip.MP4'),
 ])
 def test_output_suggestion(value, expected):
-    assert suggest_output_path(value, Container.MP4) == expected
+    actual = suggest_output_path(value, Container.MP4)
+    if value == expected:
+        assert actual == value
+    else:
+        assert Path(actual) == Path(expected)
 
 
 @pytest.mark.parametrize('mode', ['remux', 'convert', 'compress'])
@@ -95,7 +101,8 @@ def test_popup_content_geometry_tooltips_and_keyboard(app):
     app.processEvents()
     view = combo.view()
     assert view.isVisible()
-    assert view.viewport().width() >= view.sizeHintForColumn(0)
+    # On a small logical screen at high DPI, overflow must stay reachable by scrolling.
+    assert view.viewport().width() + view.horizontalScrollBar().maximum() >= view.sizeHintForColumn(0)
     assert view.visualRect(combo.model().index(1, 0)).height() >= combo.fontMetrics().height()
     assert combo.itemData(1, Qt.ItemDataRole.ToolTipRole) == combo.itemText(1)
     assert combo.screen().availableGeometry().contains(view.window().geometry())

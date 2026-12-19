@@ -12,10 +12,16 @@ from media_wrapper.domain.operations import OperationPlan, PreservationPolicy
 from media_wrapper.domain.remux import Container, RemuxRequest
 
 
-def _muxer_options(container: Container) -> list[str]:
+def _output_args(container: Container, destination: Path) -> list[str]:
+    args = []
+    if container in {Container.MATROSKA, Container.WEBM}:
+        # Older muxers otherwise infer a default track despite an explicit disposition of zero.
+        args.extend(['-default_mode', 'passthrough'])
     # The MOV family can turn copied metadata into an extra tmcd track. This
     # option only controls synthesis; an explicitly mapped timed track is copied.
-    return ['-write_tmcd', '0'] if container in {Container.MP4, Container.MOV} else []
+    elif container in {Container.MP4, Container.MOV}:
+        args.extend(['-write_tmcd', '0'])
+    return [*args, '-f', CONTAINERS[container].muxer, str(destination)]
 
 
 def build_remux_command(ffmpeg: Path, request: RemuxRequest) -> list[str]:
@@ -30,8 +36,7 @@ def build_remux_command(ffmpeg: Path, request: RemuxRequest) -> list[str]:
     args = [str(ffmpeg), '-hide_banner', '-nostdin', '-n', '-i', str(request.source.absolute())]
     for stream in request.streams:
         args.extend(['-map', f'0:{stream.index}'])
-    args.extend(['-c', 'copy', *_muxer_options(request.container), '-f', CONTAINERS[request.container].muxer,
-                 str(request.destination.absolute())])
+    args.extend(['-c', 'copy', *_output_args(request.container, request.destination.absolute())])
     return args
 
 
@@ -40,6 +45,12 @@ class CommandBuilder:
 
     def build(self, ffmpeg: Path, plan: 'OperationPlan',
               available_encoders: frozenset[str] = frozenset(), *, progress: bool = False) -> list[str]:
+        common = self._encoding_args(ffmpeg, plan, available_encoders, progress=progress)
+        return common + _output_args(plan.output.container, plan.output.execution_path)
+
+    @staticmethod
+    def _encoding_args(ffmpeg: Path, plan: OperationPlan, available_encoders: frozenset[str],
+                       *, progress: bool) -> list[str]:
         validate_plan(plan, available_encoders)
         args = [str(ffmpeg), '-hide_banner', '-nostdin', '-n', '-i', str(plan.media.path)]
         if any(s.profile.encoder.endswith('_vaapi') for s in plan.streams):
@@ -103,18 +114,15 @@ class CommandBuilder:
                 args.extend([f'-metadata:s:{position}', f'handler_name={mapped.title}'])
         for flag, value in plan.custom_options:
             args.extend([flag, value])
-        args.extend([*_muxer_options(plan.output.container), '-f', CONTAINERS[plan.output.container].muxer,
-                     str(plan.output.execution_path)])
         return args
 
     def build_passes(self, ffmpeg: Path, plan: OperationPlan, available_encoders: frozenset[str],
                      passlog: Path) -> list[list[str]]:
-        command = self.build(ffmpeg, plan, available_encoders, progress=True)
         if not plan.two_pass:
-            return [command]
+            return [self.build(ffmpeg, plan, available_encoders, progress=True)]
+        common = self._encoding_args(ffmpeg, plan, available_encoders, progress=True)
         position = next(i for i, s in enumerate(plan.streams) if s.profile.encoder == 'libx264')
-        muxer_start = -3 - len(_muxer_options(plan.output.container))
-        first = command[:muxer_start] + [f'-pass:{position}', '1', f'-passlogfile:{position}',
-                                         str(passlog), '-f', 'null', os.devnull]
-        second = command[:-3] + [f'-pass:{position}', '2', f'-passlogfile:{position}', str(passlog)] + command[-3:]
+        output_args = _output_args(plan.output.container, plan.output.execution_path)
+        first = common + [f'-pass:{position}', '1', f'-passlogfile:{position}', str(passlog), '-f', 'null', os.devnull]
+        second = common + [f'-pass:{position}', '2', f'-passlogfile:{position}', str(passlog)] + output_args
         return [first, second]

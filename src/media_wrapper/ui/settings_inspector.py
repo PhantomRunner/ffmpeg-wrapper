@@ -1,9 +1,11 @@
 """One scoped inspector for all operations; controls emit typed field patches."""
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
+from html import escape
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QEvent, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QDialog,
     QDialogButtonBox,
@@ -14,6 +16,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QTabBar,
     QTableWidget,
@@ -35,6 +38,44 @@ from media_wrapper.ui.widgets.combo_box import ReadableComboBox
 from media_wrapper.ui.widgets.controls import ActionButton
 
 
+class InspectorLabel(QLabel):
+    """Keep source names and destinations readable without widening the panel."""
+
+    def __init__(self, text=''):
+        super().__init__()
+        self._full_text = ''
+        self._single_line = None
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.set_content(text)
+
+    def set_content(self, text, *, single_line=False):
+        if text == self._full_text and single_line == self._single_line:
+            return
+        self._full_text = text
+        self._single_line = single_line
+        self.setWordWrap(not single_line)
+        self.setAccessibleName(text)
+        self.setToolTip(f'<qt>{escape(text)}</qt>' if '<' in text else text)
+        self._refresh_text()
+
+    def _refresh_text(self):
+        text = self._full_text
+        if self._single_line:
+            text = self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, self.contentsRect().width())
+        if text != self.text():
+            self.setText(text)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._refresh_text()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._refresh_text()
+
+
 class ParameterField(QWidget):
     reset_requested = Signal()
 
@@ -43,35 +84,47 @@ class ParameterField(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
-        row = QHBoxLayout()
+        form = self._form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.setVerticalSpacing(3)
         self.label = QLabel(title)
         self.label.setWordWrap(True)
         self.label.setBuddy(control)
         self.label.setMinimumWidth(90)
         control.setAccessibleName(title)
         self.control = control
-        row.addWidget(self.label, 2)
-        row.addWidget(control, 4)
+        actions = QWidget()
+        self._actions = QHBoxLayout(actions)
+        self._actions.setContentsMargins(0, 0, 0, 0)
+        self._actions.addWidget(control, 1)
         reset = ActionButton('↺')
         reset.setAccessibleName(f'Reset {title}')
         reset.setToolTip(f'Reset {title} in the declared edit scope')
         reset.setFixedWidth(30)
         reset.clicked.connect(self.reset_requested)
-        row.addWidget(reset)
-        layout.addLayout(row)
-        self.hint = QLabel(hint)
-        self.hint.setWordWrap(True)
+        self.add_action(reset)
+        form.addRow(self.label, actions)
+        layout.addLayout(form)
+        self.hint = InspectorLabel(hint)
         self.hint.setProperty('role', 'fieldHelp')
         self.hint.setVisible(bool(hint))
         layout.addWidget(self.hint)
-        self.error = QLabel()
-        self.error.setWordWrap(True)
+        self.error = InspectorLabel()
         self.error.setProperty('validation', 'error')
         self.error.hide()
         layout.addWidget(self.error)
 
+    def set_compact(self, compact):
+        self._form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows if compact
+                                    else QFormLayout.RowWrapPolicy.WrapLongRows)
+
+    def add_action(self, button):
+        self._actions.addWidget(button)
+
     def show_error(self, text):
-        self.error.setText(text)
+        self.error.set_content(text)
         self.error.setVisible(bool(text))
 
 
@@ -93,6 +146,7 @@ class SettingsInspector(QWidget):
     def __init__(self, parent=None, *, progressive=False):
         super().__init__(parent)
         self.progressive = progressive
+        self._compact = None
         if progressive:
             self.setObjectName('processingInspector')
         self.setMinimumWidth(260)
@@ -116,8 +170,8 @@ class SettingsInspector(QWidget):
         layout = QVBoxLayout(body)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(12)
-        self.heading = QLabel('Operation settings')
-        self.heading.setTextFormat(Qt.TextFormat.PlainText)
+        self.heading = InspectorLabel()
+        self.heading.set_content('Operation settings', single_line=True)
         self.heading.setProperty('role', 'panelTitle')
         layout.addWidget(self.heading)
         self.tabs = QTabBar()
@@ -127,28 +181,26 @@ class SettingsInspector(QWidget):
             self.tabs.addTab(name)
         self.tabs.setVisible(progressive)
         layout.addWidget(self.tabs)
-        self.scope = ReadableComboBox()
+        self.scope = self._form_combo()
         self.scope.setAccessibleName('Edit scope')
         self.scope.currentIndexChanged.connect(self._scope_changed)
         layout.addWidget(self.scope)
-        self.scope_note = QLabel()
+        self.scope_note = InspectorLabel()
         self.scope_note.setProperty('role', 'fieldHelp')
-        self.scope_note.setWordWrap(True)
         layout.addWidget(self.scope_note)
-        self.intent = ReadableComboBox()
+        self.intent = self._form_combo()
         self.intent_field = ParameterField('Goal', self.intent)
         self.intent_field.reset_requested.connect(lambda: self.intent.setCurrentIndex(0))
         self.intent.currentIndexChanged.connect(self._render_preset_choices)
         self.intent_field.setVisible(progressive)
         layout.addWidget(self.intent_field)
-        self.preset = ReadableComboBox()
+        self.preset = self._form_combo()
         self.preset.setAccessibleName('Operation preset')
         self.preset.currentIndexChanged.connect(self._preset_changed)
         self.preset_field = ParameterField('Preset', self.preset)
         self.preset_field.reset_requested.connect(self.reset_all)
         layout.addWidget(self.preset_field)
-        self.quick_summary = QLabel()
-        self.quick_summary.setWordWrap(True)
+        self.quick_summary = InspectorLabel()
         self.quick_summary.setProperty('role', 'fieldHelp')
         self.quick_summary.setVisible(progressive)
         layout.addWidget(self.quick_summary)
@@ -160,7 +212,7 @@ class SettingsInspector(QWidget):
 
         self._section('media', 'Media')
         if progressive:
-            self.operation = ReadableComboBox()
+            self.operation = self._form_combo()
             self.operation.setAccessibleName('Processing operation')
             for operation in MediaOperation:
                 self.operation.addItem(operation.value.title(), operation.value)
@@ -185,8 +237,7 @@ class SettingsInspector(QWidget):
         self._combo('hardware_mode', 'Processing', [('Software only', 'CPU'), ('Require GPU', 'GPU'),
                     ('Automatic', 'Auto'), ('Prefer GPU, allow software', 'Prefer GPU')], 'media')
         self._combo('gpu_encoder', 'Tested encoder', [('Auto', 'auto')], 'media')
-        self.hardware_note = QLabel('GPU requires a successful runtime test in Settings. Quality and target size use CPU.')
-        self.hardware_note.setWordWrap(True)
+        self.hardware_note = InspectorLabel('GPU requires a successful runtime test in Settings. Quality and target size use CPU.')
         self.hardware_note.setProperty('role', 'fieldHelp')
         self.groups['media'][1].addWidget(self.hardware_note)
 
@@ -205,8 +256,7 @@ class SettingsInspector(QWidget):
         self.streams_toggle = QCheckBox('Streams and metadata')
         self.config_layout.insertWidget(self.config_layout.indexOf(self.groups['streams'][0]), self.streams_toggle)
         self.streams_toggle.toggled.connect(lambda checked: self.groups['streams'][0].setVisible(checked))
-        self.stream_note = QLabel('Select one inspected row to map its streams. Stream indices are never copied between files.')
-        self.stream_note.setWordWrap(True)
+        self.stream_note = InspectorLabel('Select one inspected row to map its streams. Indices are per file.')
         self.stream_note.setProperty('role', 'fieldHelp')
         self.groups['streams'][1].addWidget(self.stream_note)
         self.tracks = QTableWidget(0, 3 if progressive else 2)
@@ -228,19 +278,18 @@ class SettingsInspector(QWidget):
         browse.setToolTip('Choose output folder')
         browse.setFixedWidth(30)
         browse.clicked.connect(self._browse)
-        self.fields['folder'].layout().itemAt(0).layout().addWidget(browse)
+        self.fields['folder'].add_action(browse)
         self._line('template', 'Name template', 'output', '{name}_{operation}')
-        self.fields['template'].hint.setText('Tokens: {name}, {operation}, {index}, {ext}, {stem}. Extension follows the container.')
+        self.fields['template'].hint.set_content('Tokens: {name}, {operation}, {index}, {ext}, {stem}. Extension follows the container.')
         self.fields['template'].hint.setVisible(not progressive)
         if progressive:
             self.fields['template'].control.setToolTip(self.fields['template'].hint.text())
-        self.auto_number = QCheckBox('Auto-number output conflicts')
+        self.auto_number = QCheckBox('Auto-number')
+        self.auto_number.setAccessibleName('Auto-number output conflicts')
         self.auto_number.setToolTip('Choose a new unique filename. Existing files are never replaced.')
         self.auto_number.toggled.connect(lambda value: self._emit('auto_number', value))
         self.groups['output'][1].addWidget(self.auto_number)
-        self.output_preview = QLabel('Destination is resolved and checked per file during validation.')
-        self.output_preview.setTextFormat(Qt.TextFormat.PlainText)
-        self.output_preview.setWordWrap(True)
+        self.output_preview = InspectorLabel('Destination is resolved and checked per file during validation.')
         self.output_preview.setProperty('role', 'fieldHelp')
         self.groups['output'][1].addWidget(self.output_preview)
         self.size_note = QLabel('Size unknown until encoded.')
@@ -260,16 +309,30 @@ class SettingsInspector(QWidget):
         if progressive:
             self._line('codec_profile', 'Video profile', 'advanced', 'Encoder default')
             self._line('pixel_format', 'Pixel format', 'advanced', 'Preserve when possible')
-            self.verify_decode = QCheckBox('Verify by decoding the entire output')
+            self.verify_decode = QCheckBox('Verify by decoding')
+            self.verify_decode.setAccessibleName('Verify by decoding')
+            self.verify_decode.setToolTip('Decode the entire output to check media integrity.')
             self.verify_decode.toggled.connect(lambda enabled: self._emit('deep_verify', enabled))
             self.groups['advanced'][1].addWidget(self.verify_decode)
-            command = ActionButton('View FFmpeg command')
+            command = ActionButton('FFmpeg command')
+            command.setAccessibleName('View FFmpeg command')
             command.clicked.connect(self.command_requested)
             self.groups['advanced'][1].addWidget(command)
         self.profile_import = ActionButton('Import profile…')
         self.profile_export = ActionButton('Export profile…')
         self.profile_import.clicked.connect(self.import_profile)
         self.profile_export.clicked.connect(self.export_profile)
+        if progressive:
+            self._advanced_actions = (
+                (self.verify_decode, 'Verify by decoding', 'Decode check'),
+                (command, 'FFmpeg command', 'Command…'),
+                (self.profile_import, 'Import profile…', 'Import…'),
+                (self.profile_export, 'Export profile…', 'Export…'),
+            )
+            for action, label, _ in self._advanced_actions:
+                action.setMinimumWidth(112)
+                if not action.toolTip():
+                    action.setToolTip(label)
         self.groups['advanced'][1].addWidget(self.profile_import)
         self.groups['advanced'][1].addWidget(self.profile_export)
         for name in ('preset', 'hardware_mode', 'gpu_encoder'):
@@ -277,17 +340,18 @@ class SettingsInspector(QWidget):
             self.groups['advanced'][1].addWidget(self.fields[name])
         self.groups['media'][1].removeWidget(self.hardware_note)
         self.groups['advanced'][1].addWidget(self.hardware_note)
-        actions = QHBoxLayout()
+        self._preset_actions = QBoxLayout(QBoxLayout.Direction.TopToBottom)
         for title, signal in (('Save preset…', self.save_preset), ('Manage presets…', self.manage_presets),
                               ('Reset overrides', self.reset_all)):
             button = ActionButton(title)
             button.clicked.connect(signal)
             if progressive:
-                actions.addWidget(button)
+                self._preset_actions.addWidget(button)
             else:
                 self.config_layout.addWidget(button)
         if progressive:
-            layout.addLayout(actions)
+            layout.addLayout(self._preset_actions)
+            self.scroll.viewport().installEventFilter(self)
             for toggle in (self.audio_toggle, self.streams_toggle, self.advanced_toggle):
                 toggle.hide()
         layout.addStretch()
@@ -299,6 +363,34 @@ class SettingsInspector(QWidget):
         self._sections = {}
         self.tabs.currentChanged.connect(self._tab_visibility)
         self._tab_visibility()
+
+    def eventFilter(self, watched, event):
+        if watched is self.scroll.viewport() and event.type() == QEvent.Type.Resize:
+            width = event.size().width()
+            compact = width < 330
+            gutter = 8 if compact else 12
+            if compact != self._compact:
+                self._compact = compact
+                self._body_layout.setContentsMargins(gutter, 12, gutter, 12)
+                for _, layout in self.groups.values():
+                    if compact:
+                        margins = layout.contentsMargins()
+                        layout.setContentsMargins(4, margins.top(), 4, margins.bottom())
+                    else:
+                        layout.unsetContentsMargins()
+                for field in self.findChildren(ParameterField):
+                    field.set_compact(compact)
+                for action, full_label, compact_label in self._advanced_actions:
+                    action.setText(compact_label if compact else full_label)
+                self._limit_row.setDirection(QBoxLayout.Direction.TopToBottom if compact
+                                             else QBoxLayout.Direction.LeftToRight)
+            available = width - 2 * gutter
+            actions = self._preset_actions
+            needed = sum(actions.itemAt(i).widget().minimumSizeHint().width() for i in range(actions.count()))
+            needed += actions.spacing() * (actions.count() - 1)
+            actions.setDirection(QBoxLayout.Direction.LeftToRight if available >= needed
+                                 else QBoxLayout.Direction.TopToBottom)
+        return super().eventFilter(watched, event)
 
     def ensureWidgetVisible(self, widget):
         if self.groups['output'][0].isAncestorOf(widget):
@@ -332,14 +424,25 @@ class SettingsInspector(QWidget):
         self.groups[section][1].addWidget(field)
         return control
 
+    def _form_combo(self):
+        control = ReadableComboBox()
+        if self.progressive:
+            control.setMinimumContentsLength(5)
+            control.setMinimumWidth(112)
+        return control
+
     def _combo(self, name, title, choices, section):
-        control = self._field(name, title, ReadableComboBox(), section)
+        control = self._field(name, title, self._form_combo(), section)
         for label, value in choices:
             control.addItem(label, value)
         control.currentIndexChanged.connect(lambda: self._emit(name, control.currentData()))
 
     def _spin(self, name, title, low, high, section, multiplier=1, suffix='', hint=''):
         control = self._field(name, title, QSpinBox(), section, hint)
+        if self.progressive:
+            # Each field grows to fill the row. The native spinbox hint includes its
+            # largest formatted value and desktop style padding, even at narrow widths.
+            control.setMinimumWidth(116)
         control.setRange(low - 1, high)
         control.setSpecialValueText('Mixed')
         control.setSuffix(suffix)
@@ -350,6 +453,8 @@ class SettingsInspector(QWidget):
 
     def _line(self, name, title, section, placeholder):
         control = self._field(name, title, QLineEdit(), section)
+        if self.progressive:
+            control.setMinimumWidth(64)
         control.setPlaceholderText(placeholder)
         control.setProperty('defaultPlaceholder', placeholder)
         control.editingFinished.connect(lambda: self._emit(name, control.text()))
@@ -396,15 +501,18 @@ class SettingsInspector(QWidget):
         self.limit_value = QLineEdit()
         self.limit_value.setPlaceholderText('e.g. 250')
         self.limit_value.setAccessibleName('Maximum output size value')
+        self.limit_value.setMinimumWidth(55)
+        self.limit_value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.limit_unit = ReadableComboBox()
         self.limit_unit.setAccessibleName('Maximum output size unit')
+        self.limit_unit.setMinimumContentsLength(3)
         for unit in ('MiB', 'MB', 'MiB/min', 'MB/min', '%'):
             self.limit_unit.addItem(unit, unit)
         box = QWidget()
-        row = QHBoxLayout(box)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(self.limit_value, 2)
-        row.addWidget(self.limit_unit, 1)
+        self._limit_row = QBoxLayout(QBoxLayout.Direction.LeftToRight, box)
+        self._limit_row.setContentsMargins(0, 0, 0, 0)
+        self._limit_row.addWidget(self.limit_value, 2)
+        self._limit_row.addWidget(self.limit_unit, 1)
         self.size_limit = ParameterField('Maximum size', box, 'A percentage is the reduction from the source size.')
         self.size_limit.reset_requested.connect(lambda: self.reset_field.emit('target_size'))
         self.groups['media'][1].addWidget(self.size_limit)
@@ -478,7 +586,8 @@ class SettingsInspector(QWidget):
             item = draft.items.get(active.source_id) if active else (
                 draft.items.get(draft.selected[0]) if len(draft.selected) == 1 else None)
             targets = draft.editable_outputs() if draft.multiple_outputs else draft.editable()
-            self.heading.setText(f'{item.path.name} / {active.label}' if active else draft.operation.value.title() + ' settings')
+            self.heading.set_content(f'{item.path.name} / {active.label}' if active else draft.operation.value.title() + ' settings',
+                                     single_line=True)
             self.scope.clear()
             if draft.multiple_outputs:
                 self.scope.addItem('Edit: Focused output', EditScope.ACTIVE.value)
@@ -496,7 +605,7 @@ class SettingsInspector(QWidget):
                           for source in draft.targets())
             count = len(targets)
             count_text = noun.rstrip('s') if count == 1 else noun
-            self.scope_note.setText('Wait for probing in this scope, or choose a different scope.' if waiting else
+            self.scope_note.set_content('Wait for probing in this scope, or choose a different scope.' if waiting else
                                     f'{count} {count_text} editable · Changes apply to this scope')
             self.config.setEnabled(bool(targets) and not waiting)
             self.groups['output'][0].setEnabled(bool(targets) and not waiting)
@@ -653,7 +762,7 @@ class SettingsInspector(QWidget):
     def _render_quick_summary(self, source, active):
         options = active.options.get(active.operation) if active else None
         if not options or not source or not source.inspected:
-            self.quick_summary.setText('Choose an inspected output, then select a goal and preset.')
+            self.quick_summary.set_content('Choose an inspected output, then select a goal and preset.')
             return
         actions = dict(options.request.tracks)
         codecs = []
@@ -677,7 +786,7 @@ class SettingsInspector(QWidget):
                 label = options.request.codec_profile.upper().replace('_', ' ')
             codecs.append(label)
         parts = [CONTAINERS[options.request.container].label, *dict.fromkeys(codecs), tracks]
-        self.quick_summary.setText(' · '.join(parts))
+        self.quick_summary.set_content(' · '.join(parts))
 
     def _render_streams(self, item, operation, capabilities, output=None):
         request = (output or item).options[operation].request if item else None
@@ -685,7 +794,7 @@ class SettingsInspector(QWidget):
                request.stream_profiles if request and self.progressive else (), operation,
                capabilities.build.identity if capabilities else None)
         self.tracks.setVisible(item is not None)
-        self.stream_note.setText(f'Stream mapping for this output of {item.path.name}.' if item else
+        self.stream_note.set_content(f'Stream mapping for this output of {item.path.name}.' if item else
                                 'Select one inspected row to map its streams. Indices are per file.')
         if key == self.stream_key:
             return
