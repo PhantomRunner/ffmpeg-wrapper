@@ -1,10 +1,9 @@
 """Translate typed UI choices into domain plans; validate/probe only on workers."""
 from dataclasses import replace
 from fractions import Fraction
-from threading import Event
 
+from media_wrapper.application.batch_validation import BatchValidation
 from media_wrapper.application.hardware_selection import select_hardware
-from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_service import prepare_operation
 from media_wrapper.domain.capabilities import CapabilityReport
 from media_wrapper.domain.conversion import ConversionRequest
@@ -23,8 +22,6 @@ from media_wrapper.domain.operations import (
 from media_wrapper.domain.target_size import size_limit
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
 from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
-from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
-from media_wrapper.infrastructure.ffmpeg.muxers import require_muxer
 
 
 def profile_for_stream(request: ConversionRequest, stream: MediaStream, encoder: str) -> EncodingProfile:
@@ -95,11 +92,10 @@ def conversion_plan(media: MediaFile, request: ConversionRequest, report: Capabi
 
 
 def preview_conversion(binaries: Binaries, plan: OperationPlan) -> list[list[str]]:
-    event = Event()
-    require_muxer(binaries.ffmpeg, plan.output.container, event)
-    media = MediaService(binaries).inspect(plan.media.path, event)
+    batch = BatchValidation(binaries)
+    media, _ = batch.inspect(plan.media.path)
     plan = replace(plan, media=media)
-    available = list_encoders(binaries.ffmpeg, event)
+    available = batch.encoders_for(plan)
     prepared = prepare_operation(plan, available_encoders=available)
     prefix = prepared.output.execution_path.with_suffix('.passlog')
     return CommandBuilder().build_passes(binaries.ffmpeg, prepared, available, prefix)
@@ -107,8 +103,4 @@ def preview_conversion(binaries: Binaries, plan: OperationPlan) -> list[list[str
 
 def validate_queue_snapshot(binaries: Binaries, plan: OperationPlan) -> OperationPlan:
     """Refresh and validate immutable intent without reserving or creating output."""
-    event = Event()
-    require_muxer(binaries.ffmpeg, plan.output.container, event)
-    media = MediaService(binaries).inspect(plan.media.path, event)
-    available = list_encoders(binaries.ffmpeg, event)
-    return prepare_operation(replace(plan, media=media), staged=False, available_encoders=available)
+    return BatchValidation(binaries).validate(plan)

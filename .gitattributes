@@ -2,3 +2,4 @@
 packaging/licenses/*.txt -text
 
 build.cmd text eol=crlf
+*.sh text eol=lf

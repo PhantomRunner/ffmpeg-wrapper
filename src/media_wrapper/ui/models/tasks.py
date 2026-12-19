@@ -20,6 +20,7 @@ class TaskModel(QAbstractTableModel):
         super().__init__(parent)
         self.records = ()
         self.ids = ()
+        self._states = ()
 
     def rowCount(self, parent=None) -> int:
         return 0 if parent is not None and parent.isValid() else len(self.records)
@@ -58,15 +59,22 @@ class TaskModel(QAbstractTableModel):
         return None
 
     def update(self, records) -> None:
+        # Records are mutable. Snapshot the displayed fields so a progress tick
+        # doesn't invalidate every proxy row, including the entire history.
+        records = tuple(records)
         ids = tuple(r.id for r in records)
+        states = tuple((id(r), id(r.plan), r.status, r.stage, r.pass_index, r.pass_count, r.progress,
+                        r.cancel_requested, r.error, r.elapsed) for r in records)
         if ids != self.ids:
             self.beginResetModel()
-            self.records, self.ids = tuple(records), ids
+            self.records, self.ids, self._states = records, ids, states
             self.endResetModel()
         else:
-            self.records = tuple(records)
-            if records:
-                self.dataChanged.emit(self.index(0, 0), self.index(len(records) - 1, len(self.HEADERS) - 1))
+            previous = self._states
+            self.records, self._states = records, states
+            changed = [i for i, state in enumerate(states) if state != previous[i]]
+            if changed:
+                self.dataChanged.emit(self.index(changed[0], 0), self.index(changed[-1], len(self.HEADERS) - 1))
 
 
 class TaskStatusDelegate(QStyledItemDelegate):

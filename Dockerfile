@@ -38,6 +38,7 @@ RUN python -m pip install -r packaging/requirements.txt -r packaging/test-requir
 ENV QT_QPA_PLATFORM=offscreen PYTHONPATH=/work/src
 
 FROM base AS test
+COPY build.sh ./
 COPY tests/ tests/
 COPY scripts/ scripts/
 COPY .github/ .github/

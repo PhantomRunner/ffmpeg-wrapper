@@ -11,6 +11,7 @@ from media_wrapper.application.conversion_service import preview_conversion
 from media_wrapper.application.errors import report_failure
 from media_wrapper.application.inspection_batch import InspectionBatch
 from media_wrapper.application.media_service import MediaService
+from media_wrapper.domain.inspection import OperationCancelled
 from media_wrapper.domain.operations import OperationPlan, PreservationPolicy
 from media_wrapper.domain.remux import Container
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
@@ -113,17 +114,19 @@ class CapabilityWorker(QObject):
     finished = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, binaries: Binaries, event: Event, test_gpu: bool, device: str | None) -> None:
+    def __init__(self, binaries: Binaries, event: Event, test_gpu: bool, device: str | None,
+                 *, include_encoder_help: bool = True) -> None:
         super().__init__()
         self.binaries, self.cancel_event, self.test_gpu, self.device = binaries, event, test_gpu, device
+        self.include_encoder_help = include_encoder_help
 
     @Slot()
     def run(self) -> None:
         from media_wrapper.application.capability_service import scan_capabilities
-        from media_wrapper.domain.inspection import OperationCancelled
         try:
             self.finished.emit(scan_capabilities(self.binaries.ffmpeg, self.cancel_event, refresh=True,
-                                                test_gpu=self.test_gpu, device=self.device))
+                                                test_gpu=self.test_gpu, device=self.device,
+                                                include_encoder_help=self.include_encoder_help))
         except OperationCancelled:
             self.failed.emit('Capability scan cancelled.')
         except Exception as exc:  # noqa: BLE001 - worker boundary
@@ -143,5 +146,7 @@ class ServiceWorker(QObject):
     def run(self) -> None:
         try:
             self.finished.emit(self.action())
+        except OperationCancelled as error:
+            self.failed.emit(str(error) or 'Operation cancelled.')
         except Exception as exc:  # noqa: BLE001 - worker boundary
             self.failed.emit(report_failure(self.operation, exc))

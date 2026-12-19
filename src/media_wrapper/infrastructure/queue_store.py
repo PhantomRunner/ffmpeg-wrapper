@@ -112,10 +112,15 @@ class QueueStore:
         self._db.execute('UPDATE attempts SET snapshot = ? WHERE id = ?', (_json(snapshot_payload(record)), record.id))
 
     def update(self, record: TaskRecord, *, terminal: bool = False) -> None:
+        self.update_many((record,), terminal=terminal)
+
+    def update_many(self, records: tuple[TaskRecord, ...], *, terminal: bool = False) -> None:
+        """Commit a batch of state changes together, including journal cleanup."""
         with self._guard, self._db:
-            self._update(record)
+            for record in records:
+                self._update(record)
             if terminal:
-                self._db.execute('DELETE FROM publication WHERE attempt_id = ?', (record.id,))
+                self._db.executemany('DELETE FROM publication WHERE attempt_id = ?', ((r.id,) for r in records))
 
     def before_publish(self, record: TaskRecord, staged: Path, final: Path, result) -> None:
         if staged != record.partial_path or final != record.plan.output.path:

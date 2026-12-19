@@ -78,10 +78,19 @@ def test_strict_limit_publishes_real_output(video_sample):
 
 
 def test_strict_limit_retries_only_twice_and_keeps_oversized_output_unpublished(video_sample, monkeypatch):
+    from media_wrapper.domain.progress import Progress
+    from media_wrapper.infrastructure.ffmpeg.process_runner import ProcessRunner
+
     binaries, base = video_sample
     if 'libx264' not in list_encoders(binaries.ffmpeg, Event()):
         pytest.skip('The selected FFmpeg build has no H.264 software encoder')
     real_verify = OperationTask._verify_publish
+    start = ProcessRunner.start
+    progress_at_start = []
+
+    def observe_start(runner, *args):
+        progress_at_start.append(runner.parent().record.progress)
+        return start(runner, *args)
 
     def pad_before_verification(task):
         with task.prepared.output.execution_path.open('ab') as output:
@@ -89,6 +98,7 @@ def test_strict_limit_retries_only_twice_and_keeps_oversized_output_unpublished(
         return real_verify(task)
 
     monkeypatch.setattr(OperationTask, '_verify_publish', pad_before_verification)
+    monkeypatch.setattr(ProcessRunner, 'start', observe_start)
     request = ConversionRequest(base.output.path, base.output.container, ((0, 'libx264'),),
                                 operation=MediaOperation.COMPRESS, mode='target', target_size=('0.12', 'MB'),
                                 preset='ultrafast')
@@ -96,6 +106,7 @@ def test_strict_limit_retries_only_twice_and_keeps_oversized_output_unpublished(
     assert result.status == TaskStatus.FAILED
     assert 'Strict size limit failed' in result.failure_detail
     assert len(result.commands) == 6
+    assert progress_at_start == [Progress()] * 6
     assert not base.output.path.exists()
     assert base.media.path.is_file()
 

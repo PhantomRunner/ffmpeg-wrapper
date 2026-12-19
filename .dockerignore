@@ -4,6 +4,7 @@
 !.dockerignore
 !pyproject.toml
 !README.md
+!build.sh
 !src/
 !src/**
 !packaging/

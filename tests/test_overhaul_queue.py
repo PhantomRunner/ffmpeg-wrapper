@@ -7,6 +7,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,6 +21,85 @@ def local_queue(tmp_path):
     queue = TaskQueue()
     queue.enable_persistence(tmp_path / 'queue.sqlite3', tmp_path / 'attempt-logs')
     return queue
+
+
+def test_selected_cancellation_is_one_commit_and_one_notification(sample, tmp_path):
+    binaries, plan = sample
+    queue = local_queue(tmp_path)
+    try:
+        jobs = queue.add_many((plan,) * 4, binaries)
+        changes, sql = [], []
+        queue.changed.connect(lambda: changes.append(tuple(r.status for r in jobs)))
+        queue._store._db.set_trace_callback(sql.append)
+        queue.cancel_many((jobs[0].id, jobs[2].id, jobs[0].id, 'stale'))
+        assert changes == [(TaskStatus.CANCELLED, TaskStatus.PENDING) * 2]
+        assert sql.count('COMMIT') == 1
+        assert jobs[0].elapsed_seconds == 0 and jobs[0].finished_at
+        queue.cancel_all()
+        assert len(changes) == 2 and sql.count('COMMIT') == 2
+        assert all(r.status == TaskStatus.CANCELLED for r in jobs)
+        queue.cancel_all()
+        assert len(changes) == 2
+    finally:
+        queue.close_store()
+    restored = local_queue(tmp_path)
+    try:
+        assert [r.finished_at for r in restored.records] == [r.finished_at for r in jobs]
+        assert all(r.status == TaskStatus.CANCELLED for r in restored.records)
+    finally:
+        restored.close_store()
+
+
+def test_failed_bulk_cancellation_leaves_memory_and_storage_unchanged(sample, tmp_path):
+    binaries, plan = sample
+    queue = local_queue(tmp_path)
+    try:
+        jobs = queue.add_many((plan,) * 3, binaries)
+        queue._store._db.execute("""
+            CREATE TRIGGER reject_second BEFORE UPDATE ON attempts WHEN OLD.position = 1
+            BEGIN SELECT RAISE(ABORT, 'database write failed'); END
+        """)
+        queue.cancel_all()
+        assert 'database write failed' in queue.persistence_error
+        assert all(r.status == TaskStatus.PENDING for r in jobs)
+        assert all(r.status == TaskStatus.PENDING for r in queue._store.restore())
+    finally:
+        queue.close_store()
+
+
+def test_queue_updates_only_changed_rows_and_shows_live_eta(sample):
+    from PySide6.QtWidgets import QApplication
+
+    from media_wrapper.domain.progress import Progress
+    from media_wrapper.ui.queue_page import QueuePage
+
+    app = QApplication.instance() or QApplication([])
+    binaries, plan = sample
+    queue = TaskQueue()
+    jobs = queue.add_many((plan,) * 5, binaries)
+    page = QueuePage()
+    page.render(queue)
+    changed = []
+    page.model.dataChanged.connect(lambda first, last, *_: changed.append((first.row(), last.row())))
+    page.render(queue)
+    assert changed == []
+    job = jobs[2]
+    job.status, job.pass_count, job.pass_index, job.stage = TaskStatus.RUNNING, 2, 2, 'Encoding'
+    job.progress = Progress(percent=25, eta=120)
+    queue.running = True
+    queue.active = SimpleNamespace(record=job)
+    queue.batch_ids = {job.id}
+    page.render(queue)
+    assert changed == [(2, 2)]
+    assert 'Pass 2/2' in page.model.data(page.model.index(2, 3))
+    assert 'Current encode ETA' in page.summary.text() and '62.5%' in page.summary.text()
+    page.filter.setCurrentText('Running')
+    assert page.filtered_records() == (job,)
+    job.status = TaskStatus.COMPLETED
+    page.render(queue)
+    assert page.proxy.rowCount() == 0 and not page.filtered_records()
+    page.close()
+    app.processEvents()
 
 
 def test_pending_order_policy_and_full_logs_survive_restart(sample, tmp_path):
@@ -238,3 +318,7 @@ def test_results_filter_retains_comparable_terminal_outputs(sample, tmp_path):
     assert page.results.item(1, 2).text() == 'Interrupted'
     assert page.results.item(1, 9).text() == '—'
     assert '1.2 KiB verified output' in page.summary.text()
+    queue.records.reverse()
+    page.render(queue)
+    assert page.selected_records() == (second, first)
+    assert page.results.item(0, 2).text() == 'Interrupted'

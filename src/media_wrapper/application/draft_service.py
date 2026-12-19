@@ -5,8 +5,8 @@ from pathlib import Path
 from threading import Event
 
 from media_wrapper.application.batch_service import path_key
+from media_wrapper.application.batch_validation import BatchValidation
 from media_wrapper.application.conversion_service import conversion_plan
-from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_service import (
     operation_warnings,
     prepare_operation,
@@ -17,7 +17,9 @@ from media_wrapper.application.validation_preview import (
     ValidationCandidate,
     blocked,
 )
+from media_wrapper.domain.custom_options import parse_custom_options
 from media_wrapper.domain.draft import DraftOptions
+from media_wrapper.domain.inspection import OperationCancelled
 from media_wrapper.domain.operations import (
     MediaOperation,
     OperationPlan,
@@ -28,8 +30,6 @@ from media_wrapper.domain.operations import (
 )
 from media_wrapper.domain.output_naming import draft_output_name
 from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
-from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
-from media_wrapper.infrastructure.ffmpeg.muxers import require_muxer
 
 
 @dataclass(frozen=True)
@@ -122,6 +122,8 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
     event = event or Event()
     destinations, initial_errors = {}, {}
     for index, source in enumerate(snapshot.inputs, 1):
+        if event.is_set():
+            raise OperationCancelled('Validation cancelled.')
         try:
             if source.probe_error or source.options is None:
                 raise PlanValidationError(ValidationCode.INPUT, source.probe_error or 'Inspect this source first.')
@@ -137,9 +139,9 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
     protected = {path_key(path) for path in (*snapshot.sources, *reserved)}
     allocated = protected | set(fixed)
     directory_keys = {}
-    inspections = {}
+    batch = BatchValidation(binaries, event)
     results = []
-    available = None
+    next_numbers = {}
     for source in snapshot.inputs:
         operation = source.operation or snapshot.operation
         destination = destinations.get(source.id)
@@ -148,7 +150,7 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
                                         operation.value, lambda: None)
         try:
             if event.is_set():
-                raise ValueError('Validation cancelled. Validate again before processing.')
+                raise OperationCancelled('Validation cancelled.')
             if source.id in initial_errors:
                 raise initial_errors[source.id]
             directory = destination.parent
@@ -159,30 +161,23 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
             directory_identity, existing = directory_keys[directory]
             key = path_key(destination)
             if source.options.auto_number:
-                original, number = destination, 1
+                original, original_key = destination, key
+                number = next_numbers.get(original_key, 1)
                 while key in allocated or key in existing:
+                    if event.is_set():
+                        raise OperationCancelled('Validation cancelled.')
                     destination = original.with_name(f'{original.stem}_{number}{original.suffix}')
                     key, number = path_key(destination), number + 1
+                next_numbers[original_key] = number
             elif key in protected or key in existing or fixed[key] > 1:
                 raise PlanValidationError(ValidationCode.OUTPUT,
                                           'Output collides with a source, queued destination, existing file or another draft output. Choose a name or enable auto-numbering.')
             allocated.add(key)
             candidate = replace(candidate, destination=destination)
             request = replace(source.options.request, destination=destination)
-            require_muxer(binaries.ffmpeg, request.container, event)
-            before = source.path.stat()
-            if source.fingerprint is not None and source.fingerprint != (before.st_size, before.st_mtime_ns):
-                raise PlanValidationError(ValidationCode.INPUT, 'Source changed since inspection. Inspect it again before processing.')
-            fingerprint = (before.st_size, before.st_mtime_ns)
-            key = source.path, fingerprint
-            if key not in inspections:
-                inspections[key] = MediaService(binaries).inspect(source.path, event)
-            media = inspections[key]
+            media, fingerprint = batch.inspect(source.path, source.fingerprint)
             if any(stream.index is None for stream in media.streams):
                 raise PlanValidationError(ValidationCode.STREAM, 'FFprobe returned a stream without an index. Inspect this source with a working FFprobe before processing.')
-            after = source.path.stat()
-            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-                raise PlanValidationError(ValidationCode.INPUT, 'Source changed during validation. Inspect it again.')
             if operation == MediaOperation.REMUX:
                 if any(action not in ('copy', 'omit') for _, action in request.tracks):
                     raise PlanValidationError(ValidationCode.OPTION, 'Remux must copy every included stream.')
@@ -194,15 +189,15 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
                                      tuple(StreamSelection(i) for i in (request.track_order or mapped)),
                                      OutputTarget(destination, request.container),
                                      metadata_policy=request.metadata_policy, chapter_policy=request.chapter_policy,
+                                     custom_options=parse_custom_options(request.custom_arguments),
                                      deep_verify=request.deep_verify)
             else:
                 plan = conversion_plan(media, request, capabilities)
             target = replace(plan.output, directory_identity=directory_identity)
             plan = replace(plan, output=target, source_id=source.source_id, output_id=source.id)
-            if available is None:
-                available = list_encoders(binaries.ffmpeg, event)
-            validated = prepare_operation(plan, staged=False, available_encoders=available)
-            preview = prepare_operation(validated, available_encoders=available)
+            available = batch.encoders_for(plan)
+            preview = prepare_operation(plan, available_encoders=available)
+            validated = replace(preview, output=target)
             commands = CommandBuilder().build_passes(binaries.ffmpeg, preview, available,
                                                      preview.output.execution_path.with_suffix('.passlog'))
             excluded = {index for index, action in request.tracks if action == 'omit'}
@@ -216,7 +211,9 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
                                         tuple(f'Stream {s.index}: {s.profile.encoder}' for s in validated.streams),
                                         warnings=tuple(warnings),
                                         commands=tuple(tuple(c) for c in commands))
-            results.append(PreparedItem(source, validation, validated, (after.st_size, after.st_mtime_ns)))
+            results.append(PreparedItem(source, validation, validated, fingerprint))
+        except OperationCancelled:
+            raise
         except Exception as error:  # noqa: BLE001 - per-source isolation is intentional
             results.append(PreparedItem(source, blocked(candidate, error)))
     return PreparedDraft(snapshot, tuple(results))

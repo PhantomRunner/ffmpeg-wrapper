@@ -75,9 +75,9 @@ def test_snapshot_validation_rejects_existing_output(monkeypatch, tmp_path):
     output = tmp_path / 'output.mkv'
     output.write_bytes(b'keep')
     media = MediaFile(source, streams=(MediaStream(0, 'audio', 'pcm_s16le'),))
-    monkeypatch.setattr('media_wrapper.application.conversion_service.MediaService.inspect', lambda *args: media)
-    monkeypatch.setattr('media_wrapper.application.conversion_service.list_encoders', lambda *args: frozenset())
+    monkeypatch.setattr('media_wrapper.application.batch_validation.MediaService.inspect', lambda *args: media)
+    monkeypatch.setattr('media_wrapper.application.batch_validation.list_muxers', lambda *args: frozenset({'matroska'}))
     plan = conversion_plan(media, ConversionRequest(output, Container.MATROSKA, ((0, 'copy'),)))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='already exists'):
         validate_queue_snapshot(Binaries(Path('ffmpeg'), Path('ffprobe'), 'test'), plan)
     assert output.read_bytes() == b'keep'

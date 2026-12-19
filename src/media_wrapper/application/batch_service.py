@@ -2,10 +2,9 @@
 from dataclasses import replace
 from pathlib import Path
 from string import Formatter
-from threading import Event
 
+from media_wrapper.application.batch_validation import BatchValidation
 from media_wrapper.application.conversion_service import conversion_plan
-from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_service import prepare_operation
 from media_wrapper.application.operation_validation import validate_output_name
 from media_wrapper.domain.capabilities import CapabilityReport
@@ -13,8 +12,6 @@ from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.conversion import ConversionRequest
 from media_wrapper.domain.operations import OperationPlan
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
-from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
-from media_wrapper.infrastructure.ffmpeg.muxers import require_muxer
 
 
 def path_key(path: Path) -> str:
@@ -42,8 +39,7 @@ def plan_batch(paths: tuple[Path, ...], request: ConversionRequest, directory: P
     if not directory.is_dir():
         raise ValueError('Choose an existing output folder')
     keys = {path_key(p) for p in (*paths, *reserved, *directory.iterdir())}
-    require_muxer(binaries.ffmpeg, request.container, Event())
-    available = list_encoders(binaries.ffmpeg, Event())
+    batch = BatchValidation(binaries)
     plans = []
     suffix = CONTAINERS[request.container].extension
     for index, path in enumerate(paths, 1):
@@ -53,9 +49,8 @@ def plan_batch(paths: tuple[Path, ...], request: ConversionRequest, directory: P
         if key in keys:
             raise ValueError(f'Batch output collision (source, reserved or existing name): {destination}')
         keys.add(key)
-        media = MediaService(binaries).inspect(path)
+        media, _ = batch.inspect(path)
         plan = conversion_plan(media, replace(request, destination=destination), report)
         # No filesystem mutations: validate the whole batch before enqueuing any job.
-        prepare_operation(plan, staged=False, available_encoders=available)
-        plans.append(plan)
+        plans.append(prepare_operation(plan, staged=False, available_encoders=batch.encoders_for(plan)))
     return tuple(plans)

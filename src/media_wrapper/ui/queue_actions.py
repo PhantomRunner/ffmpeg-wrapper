@@ -3,8 +3,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QFileDialog
 
-from media_wrapper.domain.tasks import TaskStatus
+from media_wrapper.application.result_report import export_results
+from media_wrapper.domain.tasks import TERMINAL
 
 
 def handle_queue_action(window, action: str) -> bool:
@@ -19,7 +21,15 @@ def handle_queue_action(window, action: str) -> bool:
         if record is not None:
             queue.move_pending(record.id, -1 if action == 'up' else 1)
     elif action == 'remove':
-        queue.remove_pending(tuple(item.id for item in selected if item.status == TaskStatus.PENDING))
+        window.controller.remove_pending(selected)
+    elif action == 'report':
+        records = tuple(r for r in window.queue_page.filtered_records() if r.status in TERMINAL)
+        name, _ = QFileDialog.getSaveFileName(window, 'Export filtered results to a new file',
+                                              'media-results.json', 'JSON (*.json)',
+                                              options=QFileDialog.Option.DontConfirmOverwrite)
+        if name:
+            window.controller.service('results export', lambda: export_results(Path(name), records),
+                                      lambda path: window.show_notice(f'Exported {len(records)} result(s): {path}'))
     elif action in ('open_file', 'log'):
         if record is not None:
             path = record.log_path if action == 'log' else record.result.path if record.result is not None else None

@@ -24,6 +24,10 @@ def list_muxers(ffmpeg: Path, event: Event) -> frozenset[str]:
 
 
 def require_muxer(ffmpeg: Path, container: Container, event: Event) -> None:
+    check_muxer(container, list_muxers(ffmpeg, event))
+
+
+def check_muxer(container: Container, available: frozenset[str]) -> None:
     muxer = CONTAINERS[container].muxer
-    if muxer not in list_muxers(ffmpeg, event):
+    if muxer not in available:
         raise ValueError(f'Muxer {muxer} is unavailable in the selected FFmpeg build')

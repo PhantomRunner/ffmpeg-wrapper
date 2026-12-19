@@ -8,15 +8,16 @@ from media_wrapper.domain.operations import OperationPlan, ValidationCode
 
 __all__ = ['validate_output_name', 'validate_paths', 'validate_plan']
 
+_RESERVED_NAMES = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
+
 
 def validate_output_name(path: Path) -> None:
     # Reject names invalid on Windows even when planning on Linux.
     name = path.name
     if any(c in name for c in '<>:"/\\|?*') or any(ord(c) < 32 for c in name) or name.endswith((' ', '.')):
         fail(ValidationCode.OUTPUT, 'Destination filename is not portable')
-    if name.split('.')[0].upper() in {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}:
+    if name.partition('.')[0].rstrip(' ').upper() in _RESERVED_NAMES:
         fail(ValidationCode.OUTPUT, 'Destination filename is reserved on Windows')
-
 
 
 def validate_paths(plan: OperationPlan) -> None:

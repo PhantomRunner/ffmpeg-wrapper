@@ -200,7 +200,7 @@ class MainWindow(QMainWindow):
         self.inspector.manage_presets.connect(self.manage_presets)
         self.review.clicked.connect(self.show_issues)
         self.command.clicked.connect(lambda: self.controller.prepare('commands'))
-        self.validate.clicked.connect(lambda: self.controller.prepare('validate'))
+        self.validate.clicked.connect(self.controller.validate_or_cancel)
         self.enqueue.clicked.connect(lambda: self.controller.prepare('enqueue'))
         self.start.clicked.connect(lambda: self.controller.prepare('start'))
         self.queue_page.action.connect(self.queue_action)
@@ -303,11 +303,16 @@ class MainWindow(QMainWindow):
                                    ((probing, 'probing'), (waiting, 'waiting'), (failed, 'failed probe')) if count)
                 self.validation_summary.setText(' · '.join(details))
             preparing = 'prepare' in controller.calls
+            self.validate.setText('Cancel validation' if preparing else 'Validate')
             for button in (self.command, self.validate, self.enqueue, self.start):
+                if button is self.validate and preparing:
+                    button.setEnabled(not controller.validation_cancel.is_set())
+                    button.setToolTip('Stop validation without adding jobs.')
+                    continue
                 button.setEnabled(bool(included) and bool(self.binaries) and not preparing)
                 button.setToolTip('Include files and detect FFmpeg first.' if not included or not self.binaries else
                                   'Validating…' if preparing else 'Validate current settings and resolve destinations.')
-            self.review.setEnabled(bool(result))
+            self.review.setEnabled(valid and not preparing)
             self.toolbar.remove.setEnabled(bool(self.sources.row_ids()))
             self.add_version.setEnabled(bool(self.sources.current_source_id()))
             self.source_details.setEnabled(bool(self.sources.current_source_id() or self.draft.inspector_source_id))
@@ -528,6 +533,8 @@ class MainWindow(QMainWindow):
         copy = ActionButton('Copy')
         copy.clicked.connect(lambda: QApplication.clipboard().setText(editor.toPlainText()))
         layout.addWidget(copy)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.finished.connect(lambda _result: self._dialogs.remove(dialog) if dialog in self._dialogs else None)
         self._dialogs.append(dialog)
         dialog.show()
         return dialog
@@ -656,7 +663,7 @@ class MainWindow(QMainWindow):
         if self.binaries:
             self.capability_cancel = Event()
             worker = CapabilityWorker(self.binaries, self.capability_cancel, self.settings_view.test_gpu.isChecked(),
-                                      self.settings_view.gpu_device.text().strip() or None)
+                                      self.settings_view.gpu_device.text().strip() or None, include_encoder_help=False)
             generation, binaries = self.controller.generation, self.binaries
             device = self.settings_view.gpu_device.text().strip()
             self.controller.launch('capabilities', worker,
@@ -763,8 +770,7 @@ class MainWindow(QMainWindow):
         elif action == 'cancel_all':
             queue.cancel_all()
         elif action == 'cancel':
-            for record in selected:
-                queue.cancel(record.id)
+            queue.cancel_many(tuple(record.id for record in selected))
         elif action in ('retry', 'retry_selected', 'cpu'):
             records = tuple(r for r in (filtered if action == 'retry' else selected)
                             if r.status in (TaskStatus.FAILED, TaskStatus.INTERRUPTED) or
@@ -795,53 +801,28 @@ class MainWindow(QMainWindow):
                 self.clear_history(ids)
         elif action == 'open' and len(selected) == 1 and selected[0].result:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(selected[0].plan.output.path.parent)))
-        elif action in ('save', 'load'):
-            self.exchange_queue(action == 'load')
+        elif action in ('save', 'save_selected', 'load'):
+            self.exchange_queue(action == 'load', selected_only=action == 'save_selected')
 
     def retry_records(self, records, cpu=False):
-        from media_wrapper.application.conversion_service import validate_queue_snapshot
-        from media_wrapper.application.hardware_selection import cpu_retry_plan
+        from media_wrapper.application.retry_service import prepare_retries
         if not self.binaries:
             self.show_notice('Detect current FFmpeg before retrying.')
             return
-        from media_wrapper.domain.capabilities import GPU_ENCODERS
-        records = tuple(r for r in records if not cpu or any(s.profile.encoder in GPU_ENCODERS for s in r.plan.streams))
-        binaries = self.binaries
-        reserved = self.controller.reserved()
-        def prepare_retries():
-            from media_wrapper.application.batch_service import path_key
-            protected = {path_key(path) for path in reserved}
-            plans, errors, recoveries = [], [], {}
-            for record in records:
-                try:
-                    stat = record.plan.media.path.stat()
-                    if record.source_fingerprint is None or record.source_fingerprint != (stat.st_size, stat.st_mtime_ns):
-                        raise ValueError('Source changed or its original fingerprint is unavailable. Inspect it and create a new draft.')
-                    plan = cpu_retry_plan(record.plan) if cpu else record.plan
-                    if path_key(plan.output.path) in protected:
-                        raise ValueError('Another queued job reserves this destination.')
-                    recovery = None if cpu else record.recoverable_output
-                    if recovery is not None and recovery.plan.output.execution_path.is_file():
-                        if plan.output.path.exists() or plan.output.path.is_symlink():
-                            raise ValueError('Destination already exists; choose a new filename.')
-                        plans.append(plan)
-                        recoveries[plan.output.path] = recovery
-                    else:
-                        plans.append(validate_queue_snapshot(binaries, plan))
-                    protected.add(path_key(plan.output.path))
-                except Exception as error:  # noqa: BLE001 - retries are isolated per record
-                    errors.append(f'{record.plan.media.path}: {error}')
-            return tuple(plans), tuple(errors), recoveries
+        binaries, reserved = self.binaries, self.controller.reserved()
+
         def ready(result):
-            plans, errors, recoveries = result
             if binaries != self.binaries or not set(self.controller.reserved()) <= set(reserved):
                 self.show_notice('The build or queue changed during retry validation. Retry again.')
                 return
-            fingerprints = {r.plan.media.path: r.source_fingerprint for r in records}
-            self.controller.queue.add_many(plans, binaries, fingerprints=fingerprints, recoveries=recoveries)
-            if errors:
-                self.show_text('Retry needs review', '\n\n'.join(errors))
-        self.controller.service('retry', prepare_retries, ready)
+            queue = self.controller.queue
+            if result.plans and not queue.add_many(result.plans, binaries, fingerprints=result.fingerprints,
+                                                   recoveries=result.recoveries):
+                self.show_notice(queue.persistence_error or 'Could not add retry attempts.')
+            if result.errors:
+                self.show_text('Retry needs review', '\n\n'.join(result.errors))
+
+        self.controller.service('retry', lambda: prepare_retries(records, binaries, reserved, cpu=cpu), ready)
 
     def clear_history(self, ids):
         if self.history_sync:
@@ -849,40 +830,38 @@ class MainWindow(QMainWindow):
         else:
             self.controller.queue.clear_history(ids)
 
-    def exchange_queue(self, importing):
-        from media_wrapper.application.queue_document_service import (
-            load_queue,
-            save_queue,
-        )
-        if not self.binaries:
+    def exchange_queue(self, importing, *, selected_only=False):
+        from media_wrapper.application.queue_document_service import load_queue_snapshot, save_queue
+
+        if importing and not self.binaries:
             self.show_notice('Detect FFmpeg first.')
             return
         name, _ = (QFileDialog.getOpenFileName(self, 'Load queue definitions', '', 'JSON (*.json)') if importing else
                    QFileDialog.getSaveFileName(self, 'Save queue to a new file', '', 'JSON (*.json)'))
         if not name:
             return
-        binaries, reserved = self.binaries, self.controller.reserved()
+        queue = self.controller.queue
         if importing:
-            def read_queue():
-                from media_wrapper.application.queue_document_service import fingerprint
-                from media_wrapper.domain.queue_document import queue_entries
-                from media_wrapper.infrastructure.json_documents import read_document
-                expected = {Path(entry['source']): tuple(entry['fingerprint']) for entry in queue_entries(read_document(Path(name)))}
-                plans = load_queue(Path(name), binaries, reserved)
-                if any(fingerprint(plan.media.path) != expected.get(plan.media.path) for plan in plans):
-                    raise ValueError('A source or queue document changed during import. Review and load it again.')
-                return plans, expected
+            binaries, reserved = self.binaries, self.controller.reserved()
+
             def imported(result):
                 if binaries != self.binaries or not set(self.controller.reserved()) <= set(reserved):
                     self.show_notice('The build or queue changed during import. Load the definitions again.')
                     return
                 plans, fingerprints = result
-                self.controller.queue.add_many(plans, binaries, fingerprints=fingerprints)
-            self.controller.service('queue document', read_queue, imported)
+                if queue.add_many(plans, binaries, fingerprints=fingerprints):
+                    self.show_notice(f'Loaded {len(plans)} job(s).')
+                else:
+                    self.show_notice(queue.persistence_error or 'Could not load queue.')
+
+            self.controller.service('queue document', lambda: load_queue_snapshot(Path(name), binaries, reserved), imported)
         else:
-            plans = tuple(r.plan for r in self.controller.queue.records if r.status != TaskStatus.COMPLETED)
-            self.controller.service('queue document', lambda: save_queue(Path(name), plans),
-                                    lambda path: self.show_notice(f'Saved queue: {path}'))
+            records = self.queue_page.selected_records() if selected_only else queue.records
+            jobs = tuple(r for r in records if r.status != TaskStatus.COMPLETED)
+            plans = tuple(r.plan for r in jobs)
+            fingerprints = tuple(r.source_fingerprint for r in jobs)
+            self.controller.service('queue document', lambda: save_queue(Path(name), plans, fingerprints=fingerprints),
+                                    lambda path: self.show_notice(f'Saved {len(plans)} job(s): {path}'))
 
     def apply_preset(self, name):
         from media_wrapper.domain.named_presets import apply_named_preset
@@ -1072,7 +1051,7 @@ class MainWindow(QMainWindow):
             self.show_notice('Cancel processing or wait for background work to finish before closing.')
             event.ignore()
             return
-        for dialog in self._dialogs:
+        for dialog in tuple(self._dialogs):
             dialog.close()
         self.workspace_layout.save()
         if self.layout_settings:

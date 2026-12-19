@@ -297,7 +297,7 @@ def test_queue_import_checks_current_encoder_and_missing_source(sample, tmp_path
     plan = conversion_plan(base.media, replace(request_for(base), tracks=((0, 'aac'),)))
     path = tmp_path / 'queue.json'
     save_queue(path, (plan,))
-    monkeypatch.setattr('media_wrapper.application.queue_document_service.list_encoders', lambda *_: frozenset())
+    monkeypatch.setattr('media_wrapper.application.batch_validation.list_encoders', lambda *_: frozenset())
     with pytest.raises(ValueError, match='unavailable'):
         load_queue(path, binaries)
     base.media.path.unlink()

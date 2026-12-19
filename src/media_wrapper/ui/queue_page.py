@@ -1,9 +1,10 @@
 """Real queue/history projection and read-only selected-attempt details."""
 import json
+from collections import Counter
 from dataclasses import asdict
 from itertools import pairwise
 
-from PySide6.QtCore import QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -75,7 +76,7 @@ def result_values(record):
     shown = actual if len(actual) == len(requested) else requested
     encoders = ', '.join(dict.fromkeys(
         f'{encoder} · CRF {item.profile.crf}' if item.profile.crf is not None else
-        f'{encoder} · {item.profile.bitrate} kb/s configured' if item.profile.bitrate is not None else encoder
+        f'{encoder} · {item.profile.bitrate / 1000:g} kb/s configured' if item.profile.bitrate is not None else encoder
         for encoder, item in zip(shown, profiles, strict=True)
     ))
     return (record.plan.media.path.name, record.plan.output.path.name, record.status.value, size_text(source_size),
@@ -112,22 +113,29 @@ class QueueModel(TaskModel):
 
 
 class JobFilter(QSortFilterProxyModel):
+    STATES = {
+        'Queued': {TaskStatus.PENDING}, 'Running': {TaskStatus.PREPARING, TaskStatus.RUNNING},
+        'Completed': {TaskStatus.COMPLETED}, 'Failed': {TaskStatus.FAILED}, 'Cancelled': {TaskStatus.CANCELLED},
+        'Interrupted': {TaskStatus.INTERRUPTED}, 'History': TERMINAL,
+    }
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.status, self.query, self.results_only = 'All', '', False
 
     def filterAcceptsRow(self, row, parent):
-        record = self.sourceModel().records[row]
+        return self.matches(self.sourceModel().records[row])
+
+    def matches(self, record):
         if self.results_only and record.status not in TERMINAL:
             return False
-        states = {
-            'All': set(TaskStatus), 'Queued': {TaskStatus.PENDING},
-            'Running': {TaskStatus.PREPARING, TaskStatus.RUNNING}, 'Completed': {TaskStatus.COMPLETED},
-            'Failed': {TaskStatus.FAILED}, 'Cancelled': {TaskStatus.CANCELLED},
-            'Interrupted': {TaskStatus.INTERRUPTED}, 'History': TERMINAL,
-        }
+        states = self.STATES.get(self.status)
+        if states is not None and record.status not in states:
+            return False
+        if not self.query:
+            return True
         text = f'{record.plan.media.path} {record.plan.output.path} {record.plan.operation.value} {record.status.value}'.casefold()
-        return record.status in states.get(self.status, set(TaskStatus)) and self.query in text
+        return self.query in text
 
     def configure(self, status, query):
         self.status, self.query = status, query.casefold()
@@ -164,7 +172,9 @@ class QueuePage(QWidget):
                            ('save_preset', 'Save as preset…'),
                            ('up', 'Move pending up'), ('down', 'Move pending down'), ('remove', 'Remove pending'),
                            ('open', 'Open output folder'), ('open_file', 'Open output'), ('log', 'Open full log'),
-                           ('load', 'Load queue…'), ('save', 'Save queue…'), ('history', 'Clear history…')):
+                           ('load', 'Load queue…'), ('save', 'Save queue…'),
+                           ('save_selected', 'Save selected unfinished jobs…'),
+                           ('report', 'Export filtered results…'), ('history', 'Clear history…')):
             action = menu.addAction(text)
             action.triggered.connect(lambda _checked=False, name=name: self.action.emit(name))
             self.buttons[name] = action
@@ -244,7 +254,7 @@ class QueuePage(QWidget):
             return
         self._results_mode = self.proxy.results_only = enabled
         self.search.setAccessibleName('Search results' if enabled else 'Search queue')
-        for name in ('start', 'stop', 'cancel', 'cancel_all', 'up', 'down', 'remove', 'load', 'save',
+        for name in ('start', 'stop', 'cancel', 'cancel_all', 'up', 'down', 'remove', 'load', 'save', 'save_selected',
                      'continue_on_error', 'stop_on_error'):
             self.buttons[name].setVisible(not enabled)
         self.filter.blockSignals(True)
@@ -263,25 +273,27 @@ class QueuePage(QWidget):
             self._update_summary(self._queue)
 
     def selected_records(self):
-        ids = {i.data(QueueModel.ID_ROLE) for i in self.table.selectionModel().selectedRows()}
-        return tuple(r for r in self.model.records if r.id in ids)
+        rows = sorted(self.proxy.mapToSource(i).row() for i in self.table.selectionModel().selectedRows())
+        return tuple(self.model.records[row] for row in rows if 0 <= row < len(self.model.records))
 
     def filtered_records(self):
-        ids = {self.proxy.index(row, 0).data(QueueModel.ID_ROLE) for row in range(self.proxy.rowCount())}
-        return tuple(r for r in self.model.records if r.id in ids)
+        if not self.proxy.results_only and self.proxy.status == 'All' and not self.proxy.query:
+            return self.model.records
+        return tuple(r for r in self.model.records if self.proxy.matches(r))
 
     def render(self, queue, busy=False):
         self._queue, self._busy = queue, busy
-        selected = {r.id for r in self.selected_records()}
         structural = self.model.ids != tuple(r.id for r in queue.records)
+        selected = {r.id for r in self.selected_records()} if structural else set()
         self.model.update(queue.records)
-        if structural:
-            from PySide6.QtCore import QItemSelectionModel
+        if selected:
+            selection = QItemSelection()
             for row in range(self.proxy.rowCount()):
                 index = self.proxy.index(row, 0)
                 if index.data(QueueModel.ID_ROLE) in selected:
-                    self.table.selectionModel().select(index, QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows)
-        if not self.selected_records() and self.proxy.rowCount():
+                    selection.select(index, self.proxy.index(row, self.proxy.columnCount() - 1))
+            self.table.selectionModel().select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        if not self.table.selectionModel().hasSelection() and self.proxy.rowCount():
             self.table.selectRow(0)
         self._update_summary(queue)
         pending = any(r.status == TaskStatus.PENDING for r in queue.records)
@@ -297,8 +309,8 @@ class QueuePage(QWidget):
 
     def _update_summary(self, queue):
         records = self.filtered_records()
-        counts = {state: sum(r.status == state for r in records) for state in TaskStatus}
-        details = [f'{state.value}: {count}' for state, count in counts.items() if count]
+        counts = Counter(r.status for r in records)
+        details = [f'{state.value}: {counts[state]}' for state in TaskStatus if counts[state]]
         if self._results_mode:
             completed = [r for r in records if r.result is not None and r.result.size_bytes is not None]
             if completed:
@@ -313,7 +325,8 @@ class QueuePage(QWidget):
             finished = sum(r.status in TERMINAL for r in batch)
             if batch:
                 details.append(f'{finished}/{len(batch)} attempts finished')
-                if active and active.id in queue.batch_ids and active.progress.percent is not None:
+                if (active and active.id in queue.batch_ids and active.status not in TERMINAL
+                        and active.pass_count and active.progress.percent is not None):
                     fraction = (max(0, active.pass_index - 1) + active.progress.percent / 100) / active.pass_count
                     batch_percent = (finished + min(0.999, max(0, fraction))) / len(batch) * 100
                     details.append(f'{batch_percent:.1f}% estimated batch work')
@@ -333,6 +346,8 @@ class QueuePage(QWidget):
         selected = self.selected_records()
         filtered = self.filtered_records()
         self.buttons['cancel'].setEnabled(any(r.status not in TERMINAL for r in selected))
+        self.buttons['save_selected'].setEnabled(not self._busy and any(r.status != TaskStatus.COMPLETED for r in selected))
+        self.buttons['report'].setEnabled(not self._busy and any(r.status in TERMINAL for r in filtered))
         self.buttons['retry'].setEnabled(any(r.status in {TaskStatus.FAILED, TaskStatus.INTERRUPTED} for r in filtered))
         self.buttons['retry_selected'].setEnabled(any(r.status in RETRYABLE for r in selected))
         self.buttons['clear'].setEnabled(any(r.status == TaskStatus.COMPLETED for r in filtered))

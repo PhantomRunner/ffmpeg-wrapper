@@ -106,7 +106,7 @@ def test_staging_keeps_final_separate_and_refuses_collisions(plan):
     assert temporary.read_bytes() == b'keep'
 
 
-@pytest.mark.parametrize('name', ['CON.mp4', 'bad?.mp4', 'out.mp4.', 'NUL.mp4', 'bad:out.mp4'])
+@pytest.mark.parametrize('name', ['CON.mp4', 'bad?.mp4', 'out.mp4.', 'NUL.mp4', 'nul .mp4', 'bad:out.mp4'])
 def test_nonportable_output_names(plan, name):
     from dataclasses import replace
 

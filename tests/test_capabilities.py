@@ -24,6 +24,12 @@ def test_build_cache_and_binary_identity(tmp_path, monkeypatch):
     assert calls == [('-version',)]
     assert first.hwaccels == ('cuda', 'vaapi')
     assert len(first.encoder_help) == 2
+    calls.clear()
+    compact = discover_build(executable, Event(), include_encoder_help=False)
+    assert compact.encoders == first.encoders and compact.hwaccels == first.hwaccels
+    assert compact.encoder_help == () and len(calls) == 4 and all(args[0] != '-h' for args in calls)
+    assert discover_build(executable, Event()) is first
+    assert discover_build(executable, Event(), include_encoder_help=False) is compact
     executable.write_bytes(b'build two changed')
     assert discover_build(executable, Event()).identity != first.identity
     assert discover_build(executable, Event(), refresh=True) is not first

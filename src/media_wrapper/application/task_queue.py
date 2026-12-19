@@ -205,23 +205,33 @@ class TaskQueue(QObject):
         QTimer.singleShot(0, self._next)
 
     def cancel(self, task_id: str) -> None:
-        record = next(r for r in self.records if r.id == task_id)
-        if record.status == TaskStatus.PENDING:
+        self.cancel_many((task_id,))
+
+    def cancel_many(self, ids: tuple[str, ...]) -> None:
+        """Make pending cancellations durable before changing the records observed by Qt."""
+        selected = set(ids)
+        pending = [r for r in self.records if r.id in selected and r.status == TaskStatus.PENDING]
+        changes = []
+        for record in pending:
             cancelled = replace(record)
             cancelled.transition(TaskStatus.CANCELLED)
             cancelled.error = 'Cancelled before starting.'
-            if self._store is None or self._write(self._store.update, cancelled, terminal=True):
-                # Keep the record identity for views and observers holding it.
-                record.transition(TaskStatus.CANCELLED)
+            changes.append(cancelled)
+        if changes and (self._store is None or self._write(self._store.update_many, tuple(changes), terminal=True)):
+            for record, cancelled in zip(pending, changes, strict=True):
+                record.status = cancelled.status
+                record.stage = cancelled.stage
                 record.finished_at = cancelled.finished_at
+                record.elapsed_seconds = cancelled.elapsed_seconds
                 record.error = cancelled.error
-        elif self.active is not None and self.active.record.id == task_id:
+        if self.active is not None and self.active.record.id in selected:
+            # OperationTask.cancel emits changed after setting its cancellation flag.
             self.active.cancel()
-        self.changed.emit()
+        elif changes:
+            self.changed.emit()
 
     def cancel_all(self) -> None:
-        for record in self.records:
-            self.cancel(record.id)
+        self.cancel_many(tuple(r.id for r in self.records if r.status not in TERMINAL))
 
     def move_pending(self, task_id: str, direction: int) -> bool:
         pending = [r for r in self.records if r.status == TaskStatus.PENDING]
@@ -239,7 +249,8 @@ class TaskQueue(QObject):
         return True
 
     def remove_pending(self, ids: tuple[str, ...]) -> tuple[str, ...]:
-        return self._remove(tuple(r.id for r in self.records if r.status == TaskStatus.PENDING and r.id in ids))
+        selected = set(ids)
+        return self._remove(tuple(r.id for r in self.records if r.status == TaskStatus.PENDING and r.id in selected))
 
     def finished_history_ids(self) -> tuple[str, ...]:
         active_id = self.active.record.id if self.active is not None else None
@@ -247,7 +258,10 @@ class TaskQueue(QObject):
 
     def clear_history(self, ids: tuple[str, ...] | None = None) -> tuple[str, ...]:
         eligible = self.finished_history_ids()
-        return self._remove(tuple(task_id for task_id in eligible if ids is None or task_id in ids))
+        if ids is None:
+            return self._remove(eligible)
+        selected = set(ids)
+        return self._remove(tuple(task_id for task_id in eligible if task_id in selected))
 
     def _remove(self, removed: tuple[str, ...]) -> tuple[str, ...]:
         if not removed:
@@ -255,8 +269,9 @@ class TaskQueue(QObject):
         if self._store and not self._write(self._store.delete, removed):
             self.changed.emit()
             return ()
-        self.records[:] = [r for r in self.records if r.id not in removed]
-        self.batch_ids.difference_update(removed)
+        removed_ids = set(removed)
+        self.records[:] = [r for r in self.records if r.id not in removed_ids]
+        self.batch_ids.difference_update(removed_ids)
         for task_id in removed:
             self._binaries.pop(task_id, None)
         self.changed.emit()

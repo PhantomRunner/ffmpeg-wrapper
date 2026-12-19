@@ -353,8 +353,7 @@ class DesktopViewModel(QObject):
 
     @Slot(object)
     def _batch_ready(self, plans: tuple[OperationPlan, ...]) -> None:
-        for plan in plans:
-            self.queue.add(plan, self.state.binaries)
+        self.queue.add_many(plans, self.state.binaries)
         self.state.output = f'Added {len(plans)} validated jobs. Review Queue, then start.'
         self.changed.emit()
 
@@ -362,17 +361,25 @@ class DesktopViewModel(QObject):
         if self.state.busy or self.state.binaries is None:
             return
         from media_wrapper.application.queue_document_service import (
-            load_queue,
+            load_queue_snapshot,
             save_queue,
         )
         from media_wrapper.domain.tasks import TaskStatus
         binaries = self.state.binaries
         if importing:
             reserved = tuple(r.plan.output.path for r in self.queue.records if r.status in (TaskStatus.PENDING, TaskStatus.PREPARING, TaskStatus.RUNNING))
-            self._start(ServiceWorker(lambda: load_queue(path, binaries, reserved), 'Queue import'), self._batch_ready)
+            def imported(result):
+                plans, fingerprints = result
+                self.queue.add_many(plans, binaries, fingerprints=fingerprints)
+                self.state.output = f'Added {len(plans)} validated jobs. Review Queue, then start.'
+                self.changed.emit()
+            self._start(ServiceWorker(lambda: load_queue_snapshot(path, binaries, reserved), 'Queue import'), imported)
         else:
-            plans = tuple(r.plan for r in self.queue.records if r.status != TaskStatus.COMPLETED)
-            self._start(ServiceWorker(lambda: save_queue(path, plans), 'Queue export'), self._document_saved)
+            jobs = tuple(r for r in self.queue.records if r.status != TaskStatus.COMPLETED)
+            plans = tuple(r.plan for r in jobs)
+            fingerprints = tuple(r.source_fingerprint for r in jobs)
+            self._start(ServiceWorker(lambda: save_queue(path, plans, fingerprints=fingerprints), 'Queue export'),
+                        self._document_saved)
 
     def export_diagnostics(self, path: Path, include_private: bool) -> None:
         if self.state.busy:

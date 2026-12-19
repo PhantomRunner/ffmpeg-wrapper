@@ -210,7 +210,8 @@ class OperationTask(QObject):
         self.record.command = tuple(command)
         self.record.commands += (tuple(command),)
         self.record.pass_index += 1
-        self.record.stage = f'Encoding pass {self.record.pass_index} of {self.record.pass_count}'
+        self.record.stage = 'Encoding'
+        self.record.progress = Progress()
         self.record.append_log("\nArguments: " + json.dumps(command) + "\n")
         self.runner = ProcessRunner(self)
         self.runner.progress.connect(self._progress)
@@ -341,7 +342,6 @@ class OperationTask(QObject):
             return
         self.record.append_log(f'Staged output was {actual_bytes:,} bytes. Size correction {self._corrections} of {_MAX_CORRECTIONS}.\n')
         self.record.pass_index = 0
-        self.record.progress = None
         self.runner.deleteLater()
         self._start_command(command)
 

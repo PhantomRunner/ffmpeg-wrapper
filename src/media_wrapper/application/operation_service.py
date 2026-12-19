@@ -23,9 +23,7 @@ def prepare_operation(plan: OperationPlan, *, staged: bool = True,
     A caller must publish staged output without replacing an existing final file.
     """
     plan = apply_target_size(plan)
-    validate_plan(plan, available_encoders)
-    validate_paths(plan)
-    if staged and plan.output.temporary_path is None:
+    if staged and plan.output.temporary_path is None and plan.output.path.name:
         output = plan.output
         temporary = output.path.with_name(f'.{uuid4().hex}.partial{output.path.suffix}')
         plan = replace(plan, output=replace(output, temporary_path=temporary))

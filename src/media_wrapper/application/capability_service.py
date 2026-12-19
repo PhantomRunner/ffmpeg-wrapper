@@ -12,8 +12,9 @@ from media_wrapper.infrastructure.ffmpeg.capabilities import discover_build
 from media_wrapper.infrastructure.ffmpeg.gpu_probe import test_gpu_encoder
 
 
-def scan_capabilities(ffmpeg: Path, event: Event, *, refresh: bool = False, test_gpu: bool = False, device: str | None = None) -> CapabilityReport:
-    build = discover_build(ffmpeg, event, refresh=refresh)
+def scan_capabilities(ffmpeg: Path, event: Event, *, refresh: bool = False, test_gpu: bool = False,
+                      device: str | None = None, include_encoder_help: bool = True) -> CapabilityReport:
+    build = discover_build(ffmpeg, event, refresh=refresh, include_encoder_help=include_encoder_help)
     gpu = tuple(EncoderCapability(name, name in build.encoders,
                                  EncoderStatus.LISTED if name in build.encoders else EncoderStatus.UNAVAILABLE,
                                  'Not runtime tested' if name in build.encoders else 'Not listed by this FFmpeg build')

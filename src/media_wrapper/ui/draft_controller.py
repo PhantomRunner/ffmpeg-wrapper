@@ -274,13 +274,38 @@ class DraftController(QObject):
         return tuple(r.plan.output.path for r in self.queue.records
                      if r.status in (TaskStatus.PENDING, TaskStatus.PREPARING, TaskStatus.RUNNING))
 
+    def remove_pending(self, selected):
+        from media_wrapper.domain.tasks import TERMINAL
+
+        removed = set(self.queue.remove_pending(tuple(record.id for record in selected)))
+        if not removed:
+            return
+        # A removed job should leave its original draft editable and ready to enqueue again.
+        remaining = {(r.plan.output_id, r.plan.operation) for r in self.queue.records if r.status not in TERMINAL}
+        for record in selected:
+            if record.id in removed and (record.plan.output_id, record.plan.operation) not in remaining:
+                output = self.draft.outputs.get(record.plan.output_id) or self.draft.items.get(record.plan.output_id)
+                if output is not None:
+                    output.queued.pop(record.plan.operation, None)
+        self.invalidate()
+
     def invalidate(self, *_):
         self.draft.revision += 1
+        self._clear_validation()
+        self.changed.emit()
+
+    def _clear_validation(self):
         self.preparation = None
         paths = self.watcher.files() + self.watcher.directories()
         if paths:
             self.watcher.removePaths(paths)
-        self.changed.emit()
+
+    def validate_or_cancel(self):
+        if 'prepare' in self.calls:
+            self.validation_cancel.set()
+            self.changed.emit()
+        else:
+            self.prepare('validate')
 
     def prepare(self, action='validate'):
         from media_wrapper.application.draft_service import (
@@ -297,6 +322,7 @@ class DraftController(QObject):
         if not snapshot.inputs:
             self.notice.emit('Include at least one output.')
             return
+        self._clear_validation()
         generation, binaries, capabilities = self.generation, self.binaries, self.capabilities
         self.validation_cancel = Event()
         event, reserved = self.validation_cancel, self.reserved()
@@ -304,6 +330,9 @@ class DraftController(QObject):
                      lambda result: self._prepared(result, action, generation, binaries, capabilities, reserved))
 
     def _prepared(self, result, action, generation, binaries, capabilities, reserved):
+        if self.validation_cancel.is_set():
+            self.notice.emit('Validation cancelled.')
+            return
         if (result.snapshot.revision != self.draft.revision or generation != self.generation
                 or binaries != self.binaries or capabilities is not self.capabilities
                 or not set(self.reserved()) <= set(reserved)):
@@ -325,18 +354,18 @@ class DraftController(QObject):
             self.notice.emit('The queue now reserves an output path. Validate again.')
             self.invalidate()
             return ()
-        self.preparation = None
-        records = self.queue.add_many(tuple(i.plan for i in result.ready), self.binaries,
-                                      fingerprints={i.plan.media.path: i.fingerprint for i in result.ready})
+        self._clear_validation()
+        ready = result.ready
+        records = self.queue.add_many(tuple(i.plan for i in ready), self.binaries,
+                                      fingerprints={i.plan.media.path: i.fingerprint for i in ready})
         if not records and self.queue.persistence_error:
             self.notice.emit(f'Unable to save the queue: {self.queue.persistence_error}')
             self.changed.emit()
             return ()
-        for item, record in zip(result.ready, records, strict=False):
+        for item, record in zip(ready, records, strict=False):
             target = self.draft.outputs.get(item.source.id) or self.draft.items.get(item.source.id)
             if target is not None and record.plan.output.path == item.plan.output.path:
                 target.queued[item.plan.operation] = item.source.options
-        self.preparation = None
         self.draft.revision += 1
         if start and records:
             self.queue.start()
