@@ -10,7 +10,7 @@ from media_wrapper.infrastructure.ffmpeg.probe_parser import parse_probe
 def test_typed_multitrack_metadata_and_exact_rates():
     info = parse_probe(Path('sample.mkv'), {'format': {'format_name': 'matroska', 'duration': '1.25', 'size': '123', 'bit_rate': '456'},
         'streams': [{'index': 2, 'codec_type': 'video', 'codec_name': 'h264', 'width': 1920, 'height': 1080,
-                     'avg_frame_rate': '30000/1001', 'r_frame_rate': '30/1'},
+                     'avg_frame_rate': '30000/1001', 'r_frame_rate': '30/1', 'nb_frames': '37'},
                     {'index': 5, 'codec_type': 'audio', 'codec_name': 'aac', 'sample_rate': '48000', 'channels': 2,
                      'channel_layout': 'stereo', 'tags': {'language': 'eng', 'title': 'Main'}},
                     {'index': 9, 'codec_type': 'subtitle', 'codec_name': 'subrip', 'tags': {'language': 'fra'}}]})
@@ -18,6 +18,7 @@ def test_typed_multitrack_metadata_and_exact_rates():
     assert all(isinstance(stream, MediaStream) for stream in info.streams)
     assert info.bit_rate == 456 and info.duration == 1.25
     assert info.streams[0].frame_rate == Fraction(30000, 1001)
+    assert info.streams[0].frame_count == 37
     assert info.streams[1].sample_rate == 48000 and info.streams[1].language == 'eng'
     assert info.streams[2].index == 9 and info.streams[2].codec == 'subrip'
 

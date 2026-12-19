@@ -73,7 +73,7 @@ def parse_media(data):
         if not isinstance(value, dict) or not legacy <= value.keys() or value.keys() - known:
             raise ValueError('Invalid history stream fields')
         stream = dict(value)
-        for name in ('index', 'bit_rate', 'width', 'height', 'sample_rate', 'channels', 'bit_depth'):
+        for name in ('index', 'bit_rate', 'width', 'height', 'sample_rate', 'channels', 'bit_depth', 'frame_count'):
             stream[name] = _number(stream.get(name), True)
         for name in ('kind', 'codec'):
             stream[name] = _text(stream[name])

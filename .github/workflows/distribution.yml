@@ -2,7 +2,7 @@ name: Native distributions
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'release/v*']
+    branches: [main, 'release/v*', 'codex/release-*']
   pull_request:
 permissions:
   contents: read

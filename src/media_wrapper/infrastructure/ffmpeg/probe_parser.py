@@ -142,4 +142,5 @@ def _stream(payload: Any) -> MediaStream:
         tags=tuple((str(k), v) for k, v in tags.items() if isinstance(v, str)),
         side_data=tuple(json.dumps(item, sort_keys=True) for item in side_data if isinstance(item, dict)) if isinstance(side_data, list) else (),
         duration=_stream_duration(payload.get('duration'), tags),
+        frame_count=_integer(payload.get('nb_frames'), 1),
     )

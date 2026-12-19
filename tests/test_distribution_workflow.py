@@ -7,7 +7,7 @@ import yaml
 def test_distribution_workflow_uses_shared_native_commands_and_keeps_failure_reports():
     root = Path(__file__).resolve().parents[1]
     workflow = yaml.load((root / '.github/workflows/distribution.yml').read_text(), Loader=yaml.BaseLoader)
-    assert workflow['on']['push']['branches'] == ['main', 'release/v*']
+    assert workflow['on']['push']['branches'] == ['main', 'release/v*', 'codex/release-*']
     assert 'workflow_dispatch' in workflow['on']
     linux, windows = workflow['jobs']['linux'], workflow['jobs']['windows']
     assert linux['runs-on'] == 'ubuntu-24.04'

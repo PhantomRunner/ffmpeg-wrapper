@@ -112,9 +112,18 @@ def test_cli_verifies_the_exact_generated_appimage(tmp_path, monkeypatch):
     monkeypatch.setattr(module.sys, 'argv', ['build_appimage.py', '--tools', str(tool.parent), '--verify'])
     calls = []
 
+    def stage(payload, appdir, icon):
+        # This CLI test also runs on Windows without symlink privileges.
+        # The Linux launcher test above checks the real AppDir, including .DirIcon.
+        assert payload == bundle and icon.is_file()
+        appdir.mkdir()
+
+    monkeypatch.setattr(module, 'assemble_appdir', stage)
+
     def run(command, **kwargs):
         calls.append(command)
         if command[0] == str(tool):
+            assert Path(command[-2]).is_dir()
             Path(command[-1]).write_bytes(b'AppImage')
 
     monkeypatch.setattr(module.subprocess, 'run', run)

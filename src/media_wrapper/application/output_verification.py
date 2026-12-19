@@ -196,12 +196,28 @@ def _verify_stream(plan: OperationPlan, source: MediaStream, profile: EncodingPr
                       sorted(set(actual.dispositions or ()) & known))
 
 
+def _same_copied_timing(source: MediaStream, actual: MediaStream) -> bool:
+    # QuickTime edit lists can shift the duration by a fraction of a frame.
+    # Accept a different average only with independent evidence of the same frames and cadence.
+    rate = source.nominal_frame_rate
+    return bool(
+        rate and rate == actual.nominal_frame_rate
+        and source.frame_count and source.frame_count == actual.frame_count
+        and source.duration and actual.duration and abs(source.duration - actual.duration) * rate < 1
+        and all(stream.average_frame_rate
+                and abs(stream.average_frame_rate * stream.duration - stream.frame_count) < 0.01
+                for stream in (source, actual))
+    )
+
+
 def _verify_video(source: MediaStream, profile: EncodingProfile, actual: MediaStream, label: str) -> None:
     resolution = (profile.width, profile.height) if profile.width is not None else (source.width, source.height)
     if None not in resolution and (actual.width, actual.height) != resolution:
         _mismatch(f'{label} resolution', resolution, (actual.width, actual.height))
     fps = profile.fps or source.frame_rate
-    if fps is not None and (actual.frame_rate is None or abs(actual.frame_rate - fps) > max(0.1, float(fps) * 0.015)):
+    if (fps is not None
+            and (actual.frame_rate is None or abs(actual.frame_rate - fps) > max(0.1, float(fps) * 0.015))
+            and not (profile.encoder == 'copy' and profile.fps is None and _same_copied_timing(source, actual))):
         _mismatch(f'{label} frame rate', str(fps), str(actual.frame_rate))
     if profile.pixel_format:
         requested = _pixel_format(profile.pixel_format)

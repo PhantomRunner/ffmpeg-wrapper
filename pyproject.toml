@@ -10,7 +10,7 @@ requires-python = ">=3.11,<3.13"
 dependencies = ["PySide6==6.7.3"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.7"]
+dev = ["pytest>=8", "ruff>=0.7", "PyYAML>=6"]
 
 [project.scripts]
 media-wrapper = "media_wrapper.main:main"
@@ -21,3 +21,5 @@ dev-mode-dirs = ["src"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "scripts"]
+# Qt Multimedia keeps native stderr handles between tests on Windows.
+addopts = "--capture=sys"

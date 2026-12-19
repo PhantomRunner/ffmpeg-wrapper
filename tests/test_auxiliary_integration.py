@@ -1,6 +1,7 @@
 """Real FFmpeg coverage for mapping and verification of auxiliary streams."""
 import subprocess
 from dataclasses import replace
+from pathlib import Path
 from threading import Event
 
 import pytest
@@ -190,12 +191,11 @@ def test_quicktime_chapters_verify_representable_timing(editing_sources, tmp_pat
 
 def test_copy_explicit_telemetry(editing_sources, tmp_path):
     binaries, service, files = editing_sources
-    payload = tmp_path / 'telemetry.bin'
-    payload.write_bytes(bytes.fromhex('54 45 4c 4d 4c 04 00 01 00 00 00 05'))
+    # One synthetic timed packet. The Debian 11 builder lacks the setts filter.
+    payload = Path(__file__).parent / 'fixtures' / 'telemetry.mov'
     source = tmp_path / 'telemetry.mov'
-    ffmpeg_run(binaries, '-i', files['capture.mkv'], '-f', 'data', '-i', payload,
-               '-map', '0:v', '-map', '1:0', '-c', 'copy', '-tag:d', 'gpmd',
-               '-bsf:d', 'setts=pts=0:dts=0:duration=90000:time_base=1/90000', source)
+    ffmpeg_run(binaries, '-i', files['capture.mkv'], '-i', payload,
+               '-map', '0:v', '-map', '1:0', '-c', 'copy', '-tag:d', 'gpmd', source)
     telemetry = service.inspect(source)
     assert [(s.kind, s.codec_tag) for s in telemetry.streams][1:] == [('data', 'gpmd')]
     assert telemetry.streams[1].duration == 1

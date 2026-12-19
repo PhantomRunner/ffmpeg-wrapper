@@ -85,6 +85,25 @@ def test_selected_stream_properties_have_specific_errors(contract, index, patch,
         verify_output(plan, replace(output, streams=tuple(streams)))
 
 
+def test_short_copied_clip_with_quicktime_edit_list(contract):
+    plan, output = contract
+    source = replace(plan.media.streams[0], average_frame_rate=Fraction(8000, 333),
+                     nominal_frame_rate=Fraction(24), frame_count=24, duration=.999)
+    plan = replace(plan, media=replace(plan.media, streams=(source, *plan.media.streams[1:])))
+    copied = replace(source, average_frame_rate=Fraction(1500, 61), duration=.976)
+    output = replace(output, streams=(copied, *output.streams[1:]))
+    verify_output(plan, output)
+    for bad in (replace(copied, frame_count=23), replace(copied, frame_count=None),
+                replace(copied, nominal_frame_rate=Fraction(25)), replace(copied, duration=.8),
+                replace(copied, average_frame_rate=Fraction(30))):
+        with pytest.raises(OutputVerificationError, match='frame rate'):
+            verify_output(plan, replace(output, streams=(bad, *output.streams[1:])))
+    encoded = replace(plan, streams=(StreamSelection(0, EncodingProfile('libx264', fps=Fraction(24))),
+                                     *plan.streams[1:]))
+    with pytest.raises(OutputVerificationError, match='frame rate'):
+        verify_output(encoded, output)
+
+
 def test_requested_pixel_format_and_stream_order(contract):
     plan, output = contract
     profile = EncodingProfile('libx264', pixel_format='yuv420p')

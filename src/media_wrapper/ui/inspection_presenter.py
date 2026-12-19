@@ -36,6 +36,7 @@ def format_inspection(info: MediaFile) -> str:
             ('Display aspect ratio', stream.display_aspect_ratio), ('Color matrix', stream.color_space),
             ('Color primaries', stream.color_primaries), ('Color transfer', stream.color_transfer),
             ('Color range', stream.color_range), ('Duration (s)', stream.duration),
+            ('Frames', stream.frame_count if stream.kind == 'video' else None),
         ):
             if value is not None:
                 lines.append(f'  {label}: {value}')

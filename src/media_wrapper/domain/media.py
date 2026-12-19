@@ -34,6 +34,7 @@ class MediaStream:
     tags: tuple[tuple[str, str], ...] = ()
     side_data: tuple[str, ...] = ()
     duration: float | None = None
+    frame_count: int | None = None
 
     @property
     def is_artwork(self) -> bool:
