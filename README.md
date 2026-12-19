@@ -1,23 +1,38 @@
-# FFmpeg UI Wrapper
+# MediaWrapper 2.0.0
 
-PySide6 / Qt Widgets desktop workbench for FFmpeg on Linux and Windows.
+A PySide6 desktop workbench for remuxing, compressing and converting media with
+FFmpeg on Windows and Linux x86-64. This is a release candidate. See the
+[release notes and audit](RELEASE-2.0.0.md) and [build guide](BUILD-QUICKSTART.md).
 
-The flat interface has Workspace, Queue and Settings. Import files or folders,
-inspect real FFprobe metadata, then Remux, Compress or Convert. Supported workflows
-include stream copy/mapping, quality/bitrate/two-pass encoding, tested GPU encoders,
-scoped batch edits, editable presets, command inspection, logs and persisted history.
+## Process a batch
 
-File checkboxes control inclusion; highlighted rows control inspection; **Edit
-scope** controls which files receive settings changes. **Mixed** preserves distinct
-per-file settings until a field is explicitly changed. **Add to queue** leaves an
-idle queue stopped; **Start processing** queues the ready files and starts it.
-Blocked files remain in Workspace. Jobs keep frozen settings; changing a draft
-does not change queued work. Outputs use new names; optional auto-numbering resolves
-collisions without overwriting. Queue details include commands and actual logs.
+1. Install **FFmpeg and FFprobe** on the host. Put both on PATH or choose
+   their directory in **Settings** (`Ctrl+,`). The Docker image includes both.
+2. In **Workspace** (`Alt+1`), import files (`Ctrl+O`) or a folder. Inspect a
+   source with `Ctrl+I`. Checkboxes include files in the batch. Highlighting
+   selects files for inspection. **Edit scope** controls which files receive
+   changes. **Mixed** keeps per-file values until you change that field.
+3. Choose Remux, Compress or Convert, select streams and configure one or more
+   outputs. Use **Validate** to check the plan. **Cancel validation** prevents
+   this request from adding jobs. Optional numbering resolves name collisions.
+4. **Add to queue** leaves an idle queue stopped. **Start processing** queues
+   ready outputs and starts processing. Blocked outputs remain in Workspace.
+   Jobs retain their own settings. The application checks staged outputs with
+   FFprobe before publishing them and refuses to overwrite existing files.
+5. In **Queue** (`Alt+2`), follow progress, inspect commands and logs, retry
+   failed jobs or stop after the current job. Under **More actions**, save
+   the whole unfinished queue or just selected unfinished jobs. Queue JSON
+   contains local paths. Loading it checks source sizes, modification times
+   and destination conflicts again.
+6. In **Results** (`Alt+3`), filter by status or filename. Choose **More
+   actions → Export filtered results** for a JSON report of finished attempts.
+   It includes filenames, sizes, durations, verification status and codecs.
+   Full paths, commands and logs are omitted. Use a new file for each export.
+   JSON documents are limited to 1 MiB.
 
-The application has no player, FFplay, timeline, trimming, editing or recording.
-Native Windows installation and physical-display/GPU acceptance must be verified
-on their target systems before release.
+Hardware encoding depends on the selected FFmpeg build, GPU and driver.
+Use Settings to test device support. The workbench does not include playback,
+timeline editing or recording.
 
 ## Run with Docker (Linux, Windows or macOS)
 
@@ -76,17 +91,11 @@ sudo apt-get install ffmpeg libegl1 libopengl0 libgl1 libdbus-1-3 libpulse0 \
   libxcb-render-util0 libx11-xcb1 fonts-dejavu-core
 ```
 
-The [Qt 6.7.3 x86-64 wheels](https://download.qt.io/official_releases/QtForPython/pyside6/)
-have a glibc 2.28 baseline. Our portable Linux build
-uses Debian 11/Bullseye (glibc **2.31**) and requires compatible system libraries;
-it does not support Alpine/musl. As [PyInstaller documents](https://pyinstaller.org/en/stable/usage.html),
-building on a newer host can raise the binary's minimum glibc version. Docker supplies its own userspace libraries and avoids
-requiring these Qt/glibc versions on the host. Windows compatibility is still
-being verified.
+The portable Linux build targets Debian 11/Bullseye (glibc **2.31**) and
+requires compatible system libraries. Alpine/musl is unsupported. Docker
+supplies its own userspace libraries.
 
-## Use (PyCharm terminal or OS terminal)
-
-Windows compatibility not verified, still in development
+## Run from source
 ```bash
 python -m venv .venv
 ```
@@ -116,93 +125,26 @@ Run tests:
 python -m pytest -q
 ```
 
-## Assemble a Linux binary and AppImage
+## Build and verify native packages
 
-For a complete AppImage build on Linux x86-64, run:
+Run the command for your target platform in a Git clone. The first build
+needs internet access. Each run creates a new directory with packages,
+SHA-256 checksums, build metadata and step logs in `reports/`.
 
-```bash
-./scripts/build_appimage.sh
-```
+| Platform | Command | Prerequisites | Output directory |
+| --- | --- | --- | --- |
+| Linux x86-64 | `./build.sh` | Git and Docker | `dist/builds/linux-x86_64/` |
+| Windows x64 | `.\build.cmd` | Git, Python Launcher, Python 3.11 x64, FFmpeg and FFprobe | `dist/builds/windows-x86_64/` |
 
-The script builds the compatible Docker packaging image, downloads missing
-AppImage tools using the SHA-256 pins in `packaging/appimage-tools.json`, builds
-the application, and verifies both the portable bundle and the final AppImage.
-Docker and network access are required for uncached dependencies. It can be
-launched from any directory, including a repository path containing spaces.
-The AppImage, checksum and build metadata are written to `dist/`.
+Keep the full extracted folder when using a portable ZIP or tar archive.
+The Linux AppImage needs FUSE 2 or the environment variable
+`APPIMAGE_EXTRACT_AND_RUN=1`. The Windows installer is per-user.
+The local Windows command verifies the portable package. The native CI
+workflow also installs, upgrades and uninstalls the program on a clean runner.
+The build tools use pinned checksums. Packages are unsigned.
 
-Existing builds are preserved. To package an existing `dist/MediaWrapper`
-without rebuilding it, use `./scripts/build_appimage.sh --reuse-bundle`.
-Add `--skip-image-build` to reuse the existing Docker builder image.
-Run `./scripts/build_appimage.sh --help` for all options.
-
-For the individual build steps:
-
-Build the portable binary in the older Linux environment rather than on a modern
-host. Run from the repository root on Linux x86-64:
-
-```bash
-docker build --build-arg BASE_IMAGE=python:3.11-slim-bullseye \
-  --target builder -t media-wrapper-builder:compat .
-# Preserve any existing dist/MediaWrapper folder before building again.
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD:/work" -w /work media-wrapper-builder:compat \
-  sh -c 'python scripts/build_distribution.py && python scripts/verify_distribution.py dist/MediaWrapper && python scripts/archive_distribution.py'
-```
-
-The desktop Docker service uses maintained Debian 12; the packaging command above
-uses a frozen Debian 11 archive solely to lower the binary glibc baseline.
-
-The executable is `dist/MediaWrapper/MediaWrapper`. Keep the entire folder
-including `_internal`; Python is bundled, processing FFmpeg/FFprobe are external.
-The archive and its SHA-256 checksum are placed in `dist/`.
-
-For an AppImage, place the official `appimagetool-x86_64.AppImage` and
-`runtime-x86_64` in `build/appimage-tools/`, using the URLs and exact SHA-256
-hashes in `packaging/appimage-tools.json`. Mark appimagetool executable. Continuous
-upstream downloads can change: a checksum mismatch must be reviewed, not bypassed.
-Then run:
-
-```bash
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD:/work" -w /work media-wrapper-builder:compat \
-  python scripts/build_appimage.py
-# Replace the example filename with the exact generated path.
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD:/work" -w /work media-wrapper-builder:compat \
-  python scripts/verify_distribution.py dist/MediaWrapper \
-  --appimage dist/MediaWrapper-VERSION-Linux-x86_64-COMMIT.AppImage
-```
-
-Normal AppImage launch needs FUSE 2 support (`libfuse2` on Debian 11); where FUSE
-is unavailable use `APPIMAGE_EXTRACT_AND_RUN=1 ./MediaWrapper-....AppImage`.
-AppImage does not bundle glibc or processing FFmpeg. Packaging does not remove
-system-library requirements. Builds are verification candidates, not a published
-production release; Windows and other-device desktop checks remain necessary.
-
-## Build a Windows installer
-
-Build on native Windows with Python 3.11/3.12 and `packaging/requirements.txt`.
-FFmpeg and FFprobe must be available for verification; processing binaries are not
-bundled. Keep the complete PyInstaller folder when using the portable executable.
-
-```powershell
-python scripts/build_distribution.py
-python scripts/verify_distribution.py dist/MediaWrapper
-python scripts/build_windows_installer.py --prepare-compiler
-python scripts/build_windows_installer.py --compiler build/inno-tools/compiler/ISCC.exe
-$installer = (Get-ChildItem dist/*-setup.exe | Select-Object -First 1).FullName
-python scripts/verify_windows_installer.py $installer
-```
-
-The build-only Inno Setup 7.1.1 x64 installer is checksum-pinned. The resulting
-per-user installer contains the entire payload, creates shortcuts and an uninstall
-entry, and guards against replacing a running application. It never force-closes
-processing. Upgrade/uninstall preserve settings, history, presets and user media.
-Generated candidates are unsigned; these commands do not publish a release.
-
-AppImage tools are pinned to versioned upstream releases, with SHA-256 verification
-for cached and downloaded files. Installation verification exercises the real flat
-UI, three FFmpeg operations, frozen snapshots, persisted history and source
-preservation. Legacy screen modules remain as regression references during native
-platform acceptance; the production entry point loads the flat workbench.
+For more options see [BUILD-QUICKSTART.md](BUILD-QUICKSTART.md),
+`./scripts/build_appimage.sh --help` and `python scripts/build_release.py --help`.
+The GitHub Actions **Tests** workflow covers Python 3.11 and 3.12 on Ubuntu and
+Windows. **Native distributions** checks Windows packages and exercises Linux
+packages on Debian 11 and Ubuntu 22.04. These workflows do not publish releases.
