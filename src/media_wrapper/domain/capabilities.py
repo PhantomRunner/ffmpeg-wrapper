@@ -12,12 +12,15 @@ class BuildCapabilities:
     hwaccels: tuple[str, ...]
     encoder_help: tuple[tuple[str, str], ...]
 
+# Order is preference: a dedicated NVIDIA card before integrated graphics.
 GPU_ENCODERS = {
-    'h264_nvenc': 'h264', 'hevc_nvenc': 'hevc',
-    'h264_qsv': 'h264', 'hevc_qsv': 'hevc',
-    'h264_amf': 'h264', 'hevc_amf': 'hevc',
-    'h264_vaapi': 'h264', 'hevc_vaapi': 'hevc',
+    'h264_nvenc': 'h264', 'hevc_nvenc': 'hevc', 'av1_nvenc': 'av1',
+    'h264_qsv': 'h264', 'hevc_qsv': 'hevc', 'av1_qsv': 'av1',
+    'h264_amf': 'h264', 'hevc_amf': 'hevc', 'av1_amf': 'av1',
+    'h264_vaapi': 'h264', 'hevc_vaapi': 'hevc', 'av1_vaapi': 'av1',
 }
+# The software encoder that stands for a codec in drafts and CPU retries.
+CPU_ENCODERS = {'h264': 'libx264', 'hevc': 'libx265', 'av1': 'libsvtav1'}
 
 class EncoderStatus(str, Enum):
     UNKNOWN = 'Unknown'

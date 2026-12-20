@@ -226,7 +226,7 @@ class SettingsInspector(QWidget):
                     ('VP9', 'libvpx-vp9'), ('DNxHR', 'dnxhd'), ('ProRes', 'prores_ks'), ('FFV1', 'ffv1')], 'media')
         self._combo('mode', 'Rate control', [('Encoder default', 'default'), ('Quality (CRF)', 'quality'),
                     ('Bitrate', 'bitrate'), ('Target size (two pass)', 'target')], 'media')
-        self._spin('crf', 'Quality (CRF)', 0, 51, 'media', hint='Lower = higher quality. CPU H.264/H.265 only.')
+        self._spin('crf', 'Quality (CRF)', 0, 51, 'media', hint='Lower = higher quality. A GPU encoder uses its closest equivalent.')
         self._spin('video_bitrate', 'Video bitrate', 32, 200000, 'media', 1000, ' kb/s')
         self._spin('target_size_bytes', 'Target size', 1, 1000000, 'media', 1048576, ' MiB',
                    'Approximate budget: one libx264 video and known-rate audio.')
@@ -237,7 +237,7 @@ class SettingsInspector(QWidget):
         self._combo('hardware_mode', 'Processing', [('Software only', 'CPU'), ('Require GPU', 'GPU'),
                     ('Automatic', 'Auto'), ('Prefer GPU, allow software', 'Prefer GPU')], 'media')
         self._combo('gpu_encoder', 'Tested encoder', [('Auto', 'auto')], 'media')
-        self.hardware_note = InspectorLabel('GPU requires a successful runtime test in Settings. Quality and target size use CPU.')
+        self.hardware_note = InspectorLabel('A GPU is offered after it passes the runtime test. An exact target size always uses the CPU.')
         self.hardware_note.setProperty('role', 'fieldHelp')
         self.groups['media'][1].addWidget(self.hardware_note)
 
@@ -732,10 +732,10 @@ class SettingsInspector(QWidget):
                         control.model().item(index).setEnabled(available)
                 hardware = self.fields['hardware_mode'].control
                 hardware.model().item(hardware.findData('GPU')).setEnabled(bool(capabilities.working()))
-            encoder, hardware = draft.value('video_encoder'), draft.value('hardware_mode')
-            quality_supported = encoder in ('libx264', 'libx265', 'libsvtav1', 'libaom-av1', 'libvpx-vp9', MIXED) and hardware != 'GPU'
+            encoder = draft.value('video_encoder')
+            quality_supported = encoder in ('libx264', 'libx265', 'libsvtav1', 'libaom-av1', 'libvpx-vp9', MIXED)
             self.fields['crf'].control.setEnabled(quality_supported)
-            self.fields['crf'].show_error('Choose a software encoder with quality control, or use Encoder default.'
+            self.fields['crf'].show_error('Choose an encoder with quality control, or use Encoder default.'
                                           if has_video and not remux and mode == 'quality' and not quality_supported else '')
             audio_encoder = draft.value('audio_encoder')
             aac = audio_encoder in ('aac', MIXED)

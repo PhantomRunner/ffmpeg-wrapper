@@ -4,7 +4,7 @@ from enum import Enum
 from pathlib import Path
 from uuid import uuid4
 
-from media_wrapper.domain.capabilities import GPU_ENCODERS
+from media_wrapper.domain.capabilities import CPU_ENCODERS, GPU_ENCODERS
 from media_wrapper.domain.conversion import ConversionRequest
 from media_wrapper.domain.inspection import InspectionRecord, InspectionStatus
 from media_wrapper.domain.media import MediaFile
@@ -191,7 +191,7 @@ class DraftState:
             codec = GPU_ENCODERS.get(profile.encoder)
             if codec is not None:
                 hardware = hardware or profile.encoder
-                profile = replace(profile, encoder='libx264' if codec == 'h264' else 'libx265')
+                profile = replace(profile, encoder=CPU_ENCODERS[codec])
             profiles[stream.index] = profile
         tracks = tuple((stream.index, profiles[stream.index].encoder if stream.index in profiles else 'omit')
                        for stream in item.media.streams if stream.index is not None)

@@ -8,6 +8,7 @@ from media_wrapper.domain.capabilities import (
     EncoderCapability,
     EncoderStatus,
 )
+from media_wrapper.domain.gpu_quality import gpu_rate_options
 from media_wrapper.domain.inspection import OperationCancelled
 from media_wrapper.infrastructure.ffmpeg.probe_service import run_cancellable_probe
 
@@ -31,7 +32,11 @@ def gpu_probe_command(ffmpeg: Path, encoder: str, device: str | None = None) -> 
         command.extend(['-vf', 'format=nv12,hwupload'])
     else:
         command.extend(['-pix_fmt', 'nv12'])
-    command.extend(['-c:v', encoder, '-f', 'null', '-'])
+    command.extend(['-c:v', encoder])
+    # Exercise the options real jobs use; an old driver or build may reject only those.
+    for flag, value in gpu_rate_options(encoder, crf=None, bitrate=None, width=_PROBE_WIDTH, height=_PROBE_HEIGHT):
+        command.extend([f'-{flag}:v', str(value)])
+    command.extend(['-f', 'null', '-'])
     return command
 
 

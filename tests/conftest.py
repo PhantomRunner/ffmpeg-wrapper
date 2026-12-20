@@ -19,6 +19,15 @@ from media_wrapper.domain.remux import Container
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import resolve
 
 
+@pytest.fixture(autouse=True)
+def no_background_gpu_tests(monkeypatch):
+    """Opening a window must not depend on, or wait for, the graphics card of this computer."""
+    from media_wrapper.application import capability_service
+    from media_wrapper.domain.capabilities import EncoderCapability, EncoderStatus
+    monkeypatch.setattr(capability_service, 'test_gpu_encoder', lambda _ffmpeg, encoder, _event=None, device=None, **_options:
+                        EncoderCapability(encoder, True, EncoderStatus.UNAVAILABLE, 'Not tested here', device))
+
+
 @pytest.fixture
 def sample(tmp_path):
     try:

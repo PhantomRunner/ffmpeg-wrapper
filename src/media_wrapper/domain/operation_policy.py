@@ -29,8 +29,10 @@ ENCODERS = {
     'ass': ('subtitle', 'ass'), 'webvtt': ('subtitle', 'webvtt'),
     **{name: ('video', codec) for name, codec in GPU_ENCODERS.items()},
 }
-QUALITY_MAX = {'libx264': 51, 'libx265': 51, 'libsvtav1': 63, 'libaom-av1': 63, 'libvpx-vp9': 63}
-BITRATE_ENCODERS = frozenset({'aac', 'libopus', 'libmp3lame', *QUALITY_MAX, *GPU_ENCODERS})
+# GPU encoders accept the CRF of their software counterpart; see gpu_quality.
+QUALITY_MAX = {'libx264': 51, 'libx265': 51, 'libsvtav1': 63, 'libaom-av1': 63, 'libvpx-vp9': 63,
+               **{name: 63 if codec == 'av1' else 51 for name, codec in GPU_ENCODERS.items()}}
+BITRATE_ENCODERS = frozenset({'aac', 'libopus', 'libmp3lame', *QUALITY_MAX})
 SPEED_PRESET_ENCODERS = frozenset({'libx264', 'libx265'})
 CODEC_PROFILES = {
     'dnxhd': frozenset({'dnxhr_lb', 'dnxhr_sq', 'dnxhr_hq', 'dnxhr_hqx', 'dnxhr_444'}),
@@ -38,6 +40,8 @@ CODEC_PROFILES = {
     'libx264': frozenset({'baseline', 'main', 'high', 'high10', 'high422', 'high444'}),
     'libx265': frozenset({'main', 'main10', 'mainstillpicture'}),
 }
+# Hardware encoders take semiplanar input; the encoded chroma and depth are the same.
+_GPU_SURFACES = {'yuv420p': 'nv12', 'yuvj420p': 'nv12', 'yuv420p10le': 'p010le'}
 COLOR_FIELDS = ('color_space', 'color_transfer', 'color_primaries', 'color_range')
 _SDR_COLOR_VALUES = (
     ('space', {'bt709', 'fcc', 'bt470bg', 'smpte170m', 'smpte240m', 'ycgco', 'gbr', 'bt2020nc'}),
@@ -62,7 +66,7 @@ def default_stream_action(stream: MediaStream, container: Container, *, video: s
 
 def video_pixel_format(stream: MediaStream, profile: EncodingProfile) -> str | None:
     if profile.pixel_format:
-        return profile.pixel_format
+        return _GPU_SURFACES.get(profile.pixel_format, profile.pixel_format) if profile.encoder in GPU_ENCODERS else profile.pixel_format
     high_depth = (stream.bit_depth or 8) > 8
     if profile.encoder == 'dnxhd':
         if profile.codec_profile == 'dnxhr_444':

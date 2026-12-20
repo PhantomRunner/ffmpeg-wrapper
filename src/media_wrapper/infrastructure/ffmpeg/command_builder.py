@@ -2,7 +2,9 @@
 import os
 from pathlib import Path
 
+from media_wrapper.domain.capabilities import GPU_ENCODERS
 from media_wrapper.domain.containers import CONTAINERS
+from media_wrapper.domain.gpu_quality import gpu_rate_options
 from media_wrapper.domain.operation_policy import (
     color_conversion_filter,
     validate_plan,
@@ -83,9 +85,14 @@ class CommandBuilder:
                 bitrate = profile.bitrate
                 if profile.crf is not None and profile.encoder in {'libaom-av1', 'libvpx-vp9'}:
                     bitrate = 0
+                if profile.encoder in GPU_ENCODERS:
+                    rate = gpu_rate_options(profile.encoder, crf=profile.crf, bitrate=bitrate,
+                                            width=profile.width or stream.width, height=profile.height or stream.height,
+                                            fps=profile.fps or stream.frame_rate)
+                else:
+                    rate = ('crf', profile.crf), ('preset', profile.preset), ('b', bitrate)
                 for flag, value in (
-                    ('pix_fmt', pixel_format), ('crf', profile.crf), ('preset', profile.preset),
-                    ('q', profile.audio_quality), ('r', profile.fps), ('b', bitrate),
+                    ('pix_fmt', pixel_format), *rate, ('q', profile.audio_quality), ('r', profile.fps),
                     ('profile', codec_profile), ('level', profile.level), ('ar', profile.sample_rate),
                     ('ac', profile.channels), ('channel_layout', profile.channel_layout),
                     ('colorspace', profile.color_space or (stream.color_space if stream.kind == 'video' else None)),

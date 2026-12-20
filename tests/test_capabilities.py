@@ -122,7 +122,8 @@ def test_cpu_gpu_auto_selection_requires_runtime_evidence(sample):
     assert 'h264_nvenc' in selected.hardware_note
     assert select_hardware(plan, report, 'CPU') is plan
     quality = replace(plan, streams=(StreamSelection(0, EncodingProfile('libx264', crf=23)),))
-    assert select_hardware(quality, report, 'Auto').streams[0].profile.encoder == 'libx264'
+    selected = select_hardware(quality, report, 'Auto').streams[0].profile
+    assert (selected.encoder, selected.crf) == ('h264_nvenc', 23)
 
 
 def test_vaapi_command_has_explicit_device_and_upload(sample):
