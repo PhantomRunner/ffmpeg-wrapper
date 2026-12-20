@@ -1,4 +1,5 @@
 """Immutable media metadata; independent of Qt and FFprobe's JSON shape."""
+import json
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -47,6 +48,22 @@ class MediaStream:
     @property
     def is_auxiliary_data(self) -> bool:
         return self.kind not in {'video', 'audio', 'subtitle', 'attachment'}
+
+    @property
+    def rotation(self) -> int:
+        """Degrees stored by phones for portrait video. FFmpeg applies them when it re-encodes."""
+        for item in self.side_data:
+            try:
+                value = json.loads(item).get('rotation')
+            except (ValueError, AttributeError):
+                continue
+            if isinstance(value, int | float):
+                return round(value) % 360
+        return 0
+
+    @property
+    def display_size(self) -> tuple[int | None, int | None]:
+        return (self.height, self.width) if self.rotation in (90, 270) else (self.width, self.height)
 
     @property
     def frame_rate(self) -> Fraction | None:

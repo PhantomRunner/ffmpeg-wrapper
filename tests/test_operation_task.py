@@ -192,7 +192,10 @@ def test_failed_or_cancelled_output_is_never_published(sample, monkeypatch, mode
     wait(app, lambda: bool(results))
     assert task.record.status == (TaskStatus.CANCELLED if mode == 'cancel' else TaskStatus.FAILED)
     assert task.record.result is None and not plan.output.path.exists()
-    assert temporary.read_bytes() == b'partial'
+    if mode == 'cancel':
+        assert not temporary.exists() and task.record.partial_path is None
+    else:
+        assert temporary.read_bytes() == b'partial'
 
 
 def test_selected_tracks_real_remux_and_rejected_incompatibility(sample, tmp_path):

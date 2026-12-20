@@ -2,6 +2,7 @@
 import json
 import shutil
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
@@ -49,6 +50,22 @@ class _Oversized:
 
 
 _MAX_CORRECTIONS = 2
+
+
+def _discard_unfinished(partial: Path | None, pass_directory: Path | None) -> bool:
+    """Run on a worker: Windows can hold a killed encoder's file for a moment."""
+    if pass_directory is not None:
+        shutil.rmtree(pass_directory, ignore_errors=True)
+    if partial is None:
+        return False
+    for _ in range(30):
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            time.sleep(0.1)
+        else:
+            return True
+    return False
 
 
 class _Work(QObject):
@@ -357,6 +374,21 @@ class OperationTask(QObject):
         self.finished.emit(True, f'Output: {self.record.result.path}\n{warning}')
 
     def _end(self, error: Exception, *, detail: str | None = None) -> None:
+        # Cancelling is a decision, not a failure to diagnose: leave no unfinished files
+        # behind. A finished encode that only awaits publication is kept for a retry.
+        partial = self.record.partial_path
+        if ((self.cancel_event.is_set() or isinstance(error, OperationCancelled))
+                and self._recovery is None and self.record.recoverable_output is None
+                and (partial is not None or self._pass_directory is not None)):
+            pass_directory, self._pass_directory = self._pass_directory, None
+            self._work(lambda: _discard_unfinished(partial, pass_directory),
+                       lambda removed: self._conclude(error, detail, removed))
+            return
+        self._conclude(error, detail)
+
+    def _conclude(self, error: Exception, detail: str | None, removed: bool = False) -> None:
+        if removed:
+            self.record.partial_path = None
         self.record.failure_detail = str(error) if detail is None else detail
         self.record.append_log(str(error) + "\n")
         # Keep pass logs on failure for diagnosis, just like partial media.

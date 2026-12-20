@@ -50,6 +50,23 @@ def profile_for_stream(request: ConversionRequest, stream: MediaStream, encoder:
     )
 
 
+def resolve_dimensions(stream: MediaStream, profile: EncodingProfile) -> EncodingProfile:
+    """Treat a single width or height as a limit: keep the aspect ratio and never enlarge."""
+    if stream.kind != 'video' or (profile.width is None) == (profile.height is None):
+        return profile
+    width, height = stream.display_size
+    if not width or not height:
+        raise ValueError(f'Stream {stream.index}: the source resolution is unknown. Specify both width and height.')
+    limit, size = (profile.width, width) if profile.width is not None else (profile.height, height)
+    if type(limit) is not int or limit <= 0 or limit % 2:
+        return profile  # The operation policy reports invalid values.
+    if size <= limit:
+        return replace(profile, width=None, height=None)
+    other = height if profile.width is not None else width
+    scaled = max(2, 2 * round(other * limit / size / 2))
+    return replace(profile, width=profile.width or scaled, height=profile.height or scaled)
+
+
 def conversion_plan(media: MediaFile, request: ConversionRequest, report: CapabilityReport | None = None) -> OperationPlan:
     if request.mode not in {'default', 'quality', 'bitrate', 'target'}:
         raise ValueError('Unsupported rate control mode')
@@ -76,7 +93,7 @@ def conversion_plan(media: MediaFile, request: ConversionRequest, report: Capabi
             profile = profile_for_stream(request, sources[index], encoder)
         elif profile.encoder != encoder:
             raise ValueError(f'Stream {index} options do not match its selected encoder')
-        streams.append(StreamSelection(index, profile))
+        streams.append(StreamSelection(index, resolve_dimensions(sources[index], profile)))
     if request.track_order:
         by_index = {s.index: s for s in streams}
         if len(request.track_order) != len(streams) or set(request.track_order) != set(by_index):

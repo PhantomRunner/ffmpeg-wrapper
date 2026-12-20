@@ -1,4 +1,4 @@
-"""GPU quality control and encoder selection."""
+"""GPU quality control, one-sided scaling and preset coverage for multitrack recordings."""
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
@@ -8,6 +8,8 @@ import pytest
 from test_workflow_presets import drafts_for, obs_clip  # noqa: F401 - shared fixture
 
 from media_wrapper.application.capability_service import scan_capabilities
+from media_wrapper.application.conversion_service import resolve_dimensions
+from media_wrapper.application.draft_service import prepare_draft, snapshot_draft
 from media_wrapper.application.hardware_selection import cpu_retry_plan, select_hardware
 from media_wrapper.domain.capabilities import (
     GPU_ENCODERS,
@@ -18,6 +20,7 @@ from media_wrapper.domain.capabilities import (
 )
 from media_wrapper.domain.gpu_quality import gpu_rate_options, native_quality
 from media_wrapper.domain.media import MediaStream
+from media_wrapper.domain.named_presets import apply_named_preset, factory_presets
 from media_wrapper.domain.operations import (
     EncodingProfile,
     MediaOperation,
@@ -26,6 +29,7 @@ from media_wrapper.domain.operations import (
 )
 from media_wrapper.domain.remux import Container
 from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
+from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
 
 BUILD = BuildCapabilities(('test', 1, 1, 'v'), 'v', '', frozenset(GPU_ENCODERS), (), ())
 
@@ -83,6 +87,44 @@ def test_requests_a_gpu_would_degrade_stay_on_the_cpu(sample, stream, profile, r
     assert result.streams == plan.streams and reason in result.hardware_note
     with pytest.raises(ValueError, match=reason):
         select_hardware(plan, working, 'GPU')
+
+
+@pytest.mark.parametrize(('size', 'limit', 'expected'), [
+    ((2560, 1440), {'height': 1080}, (1920, 1080)), ((1920, 1080), {'height': 1080}, (None, None)),
+    ((1280, 720), {'height': 1080}, (None, None)), ((3440, 1440), {'width': 1920}, (1920, 804)),
+    ((1366, 768), {'height': 720}, (1280, 720)), ((1920, 1080), {'width': 640, 'height': 480}, (640, 480)),
+])
+def test_one_dimension_is_a_limit_that_keeps_the_aspect_ratio(size, limit, expected):
+    stream = MediaStream(0, 'video', 'h264', width=size[0], height=size[1])
+    result = resolve_dimensions(stream, EncodingProfile('libx264', **limit))
+    assert (result.width, result.height) == expected
+
+
+@pytest.mark.parametrize(('container', 'encoder', 'tagged', 'faststart'), [
+    (Container.MP4, 'libx265', True, True), (Container.MOV, 'libx265', True, False),
+    (Container.MP4, 'libx264', False, True), (Container.MATROSKA, 'libx265', False, False),
+])
+def test_mp4_is_streamable_and_hevc_opens_in_apple_players(sample, container, encoder, tagged, faststart):
+    _, plan = sample
+    command = CommandBuilder().build(Path('ffmpeg'), video_plan(plan, encoder, container), frozenset({encoder}))
+    assert ('hvc1' in command) is tagged and ('+faststart' in command) is faststart
+
+
+def test_every_factory_preset_accepts_a_multitrack_recording(obs_clip):  # noqa: F811 - fixture
+    binaries, source = obs_clip
+    available = list_encoders(binaries.ffmpeg, Event()) | {'copy', 'omit'}
+    failures = []
+    for name, preset in factory_presets().items():
+        if not {encoder for _, encoder in preset.streams} <= available:
+            continue
+        draft, _ = drafts_for(source)
+        selected = tuple(s.index for s in source.streams if s.kind == 'audio') if preset.extraction == 'selected' else ()
+        apply_named_preset(draft, preset, selected_streams=selected)
+        failures += [f'{name}: {item.validation.error}' for item in prepare_draft(snapshot_draft(draft), binaries).items
+                     if not item.validation.ready]
+        if name in {'Lossless Audio Conversion', 'Compatible Audio Conversion'}:
+            assert [output.label for output in draft.outputs.values()] == ['Game', 'Microphone']
+    assert not failures
 
 
 def test_vaapi_scan_uses_the_first_render_node_that_encodes(monkeypatch):

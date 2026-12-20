@@ -7,6 +7,7 @@ from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
 
+from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.conversion import ConversionRequest
 from media_wrapper.domain.draft import MIXED
 from media_wrapper.domain.operation_policy import ENCODERS, default_stream_action
@@ -221,6 +222,9 @@ def _resolve_track_rules(media, preset):
                        else policies.get(stream.kind, default_stream_action(stream, container)))
         for stream in streams
     }
+    if CONTAINERS[container].audio_only:
+        # Sound formats cannot hold the picture or text of a video source.
+        tracks.update({stream.index: 'omit' for stream in streams if stream.kind != 'audio' and not stream.is_artwork})
     profiles, matched = {}, set()
     for rule in preset.track_rules:
         candidates = [stream for stream in streams if stream.kind == rule.kind]
@@ -262,7 +266,6 @@ def _extraction_jobs(media, preset, selected_streams):
                        for s in media.streams if s.index is not None)
         container = None
         if preset.variant == 'extract-copy':
-            from media_wrapper.domain.containers import CONTAINERS
             order = (Container.WAV, Container.FLAC, Container.M4A, Container.MP3, Container.OPUS,
                      Container.MATROSKA)
             container = next((choice for choice in order if stream.codec in CONTAINERS[choice].codecs['audio']), None)
@@ -281,9 +284,12 @@ def _apply_outputs(draft, preset, ids, selected_streams):
     if preset.extraction == 'selected' and len({output.source_id for output in outputs}) != 1:
         raise ValueError('Select audio tracks from a single source at a time.')
     prepared = []
+    audio_only = CONTAINERS[dict(preset.settings)['container']].audio_only
     for output in outputs:
         media = draft.items[output.source_id].media
-        if preset.extraction:
+        # Audio formats hold one track, so a multitrack recording becomes one file per track.
+        separate = audio_only and not preset.track_rules and sum(s.kind == 'audio' for s in media.streams) != 1
+        if preset.extraction or separate:
             jobs = _extraction_jobs(media, preset, selected_streams)
         else:
             tracks, profiles = _resolve_track_rules(media, preset)

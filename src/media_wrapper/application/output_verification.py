@@ -211,7 +211,8 @@ def _same_copied_timing(source: MediaStream, actual: MediaStream) -> bool:
 
 
 def _verify_video(source: MediaStream, profile: EncodingProfile, actual: MediaStream, label: str) -> None:
-    resolution = (profile.width, profile.height) if profile.width is not None else (source.width, source.height)
+    resolution = ((profile.width, profile.height) if profile.width is not None
+                  else (source.width, source.height) if profile.encoder == 'copy' else source.display_size)
     if None not in resolution and (actual.width, actual.height) != resolution:
         _mismatch(f'{label} resolution', resolution, (actual.width, actual.height))
     fps = profile.fps or source.frame_rate
@@ -251,6 +252,11 @@ def _verify_audio(source: MediaStream, profile: EncodingProfile, actual: MediaSt
     if channels is not None and channels != actual.channels:
         _mismatch(f'{label} channel count', channels, actual.channels)
     layout = profile.channel_layout or (None if profile.channels else source.channel_layout)
+    if (actual.channel_layout is None and profile.channel_layout is None and layout == 'mono'
+            and actual.channels == 1 and actual.codec.startswith('pcm_')):
+        # QuickTime stores no layout for PCM when a file has several mono tracks.
+        # A single channel has only one meaning, so the matching count is sufficient.
+        return
     if layout is not None and layout != actual.channel_layout:
         _mismatch(f'{label} channel layout', layout, actual.channel_layout)
 

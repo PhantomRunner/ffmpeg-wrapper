@@ -6,6 +6,7 @@ from media_wrapper.domain.capabilities import GPU_ENCODERS
 from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.gpu_quality import gpu_rate_options
 from media_wrapper.domain.operation_policy import (
+    ENCODERS,
     color_conversion_filter,
     validate_plan,
     video_pixel_format,
@@ -23,6 +24,9 @@ def _output_args(container: Container, destination: Path) -> list[str]:
     # option only controls synthesis; an explicitly mapped timed track is copied.
     elif container in {Container.MP4, Container.MOV}:
         args.extend(['-write_tmcd', '0'])
+    if container in {Container.MP4, Container.M4A}:
+        # Put the index first so browsers and messengers can play before the whole file arrives.
+        args.extend(['-movflags', '+faststart'])
     return [*args, '-f', CONTAINERS[container].muxer, str(destination)]
 
 
@@ -102,6 +106,13 @@ class CommandBuilder:
                 ):
                     if value is not None:
                         args.extend([f'-{flag}:{position}', str(value)])
+        if plan.output.container in {Container.MP4, Container.MOV}:
+            for position, selection in enumerate(plan.streams):
+                stream, encoder = source[selection.index], selection.profile.encoder
+                codec = stream.codec if encoder == 'copy' else ENCODERS[encoder][1]
+                if codec == 'hevc' and stream.codec_tag not in {'dvh1', 'dvhe'}:
+                    # Apple players refuse the muxer's default hev1 sample entry.
+                    args.extend([f'-tag:{position}', 'hvc1'])
         # A bare negative metadata map also disables automatic chapter metadata copying.
         args.extend(['-map_metadata', '0'] if plan.metadata_policy == PreservationPolicy.PRESERVE
                     else ['-map_metadata:g', '-1'])
