@@ -7,6 +7,7 @@ from functools import wraps
 from typing import ParamSpec, TypeVar
 
 from media_wrapper.domain.inspection import OperationCancelled
+from media_wrapper.i18n import t
 
 logger = logging.getLogger(__name__)
 P = ParamSpec('P')
@@ -25,27 +26,27 @@ def normalize_error(operation: str, error: Exception) -> ApplicationError:
     if isinstance(error, ApplicationError):
         return error
     if isinstance(error, subprocess.TimeoutExpired):
-        advice = 'The operation timed out. Check the selected binaries and file access, then retry.'
+        advice = t('The operation timed out. Check the selected binaries and file access, then retry.')
     elif isinstance(error, json.JSONDecodeError):
-        advice = 'FFprobe returned invalid metadata. Check the selected FFprobe binary and media file.'
+        advice = t('FFprobe returned invalid metadata. Check the selected FFprobe binary and media file.')
     elif isinstance(error, PermissionError):
-        advice = 'Permission denied. Check file and folder access and executable permissions.'
+        advice = t('Permission denied. Check file and folder access and executable permissions.')
     elif isinstance(error, FileNotFoundError):
-        advice = 'A required file was not found. Check the media path and selected binary folder.'
+        advice = t('A required file was not found. Check the media path and selected binary folder.')
     elif isinstance(error, ValueError):
-        advice = f'{error}. Check the input, destination and selected binaries.'
+        advice = t('{error}. Check the input, destination and selected binaries.', error=error)
     elif isinstance(error, (RuntimeError, subprocess.SubprocessError)):
-        advice = ('The selected FFmpeg/FFprobe process failed. Check the binaries and media file; '
-                  'see the diagnostic log for details.')
+        advice = t('The selected FFmpeg/FFprobe process failed. Check the binaries and media file; '
+                   'see the diagnostic log for details.')
     elif isinstance(error, OSError):
-        advice = 'The file or process could not be accessed. Check paths and permissions.'
+        advice = t('The file or process could not be accessed. Check paths and permissions.')
     else:
-        advice = 'An unexpected error occurred. See the diagnostic log for details.'
+        advice = t('An unexpected error occurred. See the diagnostic log for details.')
     details = repr(error)
     for cause in (error, error.__cause__):
         if isinstance(cause, subprocess.CalledProcessError) and cause.stderr:
             details += f'\nProcess stderr: {cause.stderr}'
-    return ApplicationError(f'{operation} failed. {advice}', details)
+    return ApplicationError(t('{operation} failed. {advice}', operation=t(operation), advice=advice), details)
 
 
 def use_case(operation: str) -> Callable[[Callable[P, T]], Callable[P, T]]:

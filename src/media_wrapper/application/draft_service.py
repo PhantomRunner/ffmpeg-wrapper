@@ -29,6 +29,7 @@ from media_wrapper.domain.operations import (
     ValidationCode,
 )
 from media_wrapper.domain.output_naming import draft_output_name
+from media_wrapper.i18n import t
 from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
 
 
@@ -114,7 +115,7 @@ def draft_size_note(media, options):
     plan = OperationPlan(MediaOperation.REMUX, media, tuple(StreamSelection(i) for i, action in request.tracks if action != 'omit'),
                          OutputTarget(request.destination, request.container))
     size = estimate_plan_size(plan)
-    return f'Approximate output: {size / 1048576:.1f} MiB; actual muxing size may differ.' if size is not None else 'Size unknown until encoded.'
+    return t('Approximate output: {size} MiB; actual muxing size may differ.', size=f'{size / 1048576:.1f}') if size is not None else 'Size unknown until encoded.'
 
 
 def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved=(), event=None) -> PreparedDraft:
