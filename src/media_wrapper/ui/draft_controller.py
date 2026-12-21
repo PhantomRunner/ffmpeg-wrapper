@@ -16,6 +16,7 @@ from media_wrapper.application.import_service import discover_sources
 from media_wrapper.application.task_queue import TaskQueue
 from media_wrapper.domain.draft import DraftState
 from media_wrapper.domain.inspection import InspectionRecord, InspectionStatus
+from media_wrapper.i18n import t
 from media_wrapper.ui.workers import (
     DetectionWorker,
     DraftInspectionWorker,
@@ -195,6 +196,9 @@ class DraftController(QObject):
                     self.pending_probe.append(path)
         if result.errors:
             self.notice.emit('\n'.join(result.errors))
+        elif result.skipped:
+            self.notice.emit(t('Media files added: {count}. Other files in the folder were skipped: {skipped}.',
+                               count=len(result.paths), skipped=result.skipped))
         if not self.import_cancel.is_set():
             self._start_probe()
 

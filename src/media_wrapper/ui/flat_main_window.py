@@ -32,8 +32,10 @@ from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskStatus
 from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
+from media_wrapper.i18n import t
 from media_wrapper.ui.draft_controller import DraftController
 from media_wrapper.ui.queue_page import TERMINAL, QueuePage
+from media_wrapper.ui.run_monitor import RunMonitor
 from media_wrapper.ui.settings_inspector import SettingsInspector
 from media_wrapper.ui.shell import AppShell, WorkspaceLayout, WorkspaceToolbar
 from media_wrapper.ui.source_tree import SourceTree, SourceTreeModel
@@ -68,6 +70,9 @@ class MainWindow(QMainWindow):
                                     'folder': getattr(preferences, 'output_folder', ''),
                                     'template': getattr(preferences, 'naming_template', '{name}_{operation}'),
                                     'auto_number': getattr(preferences, 'auto_number', False)}
+        self.run_monitor = RunMonitor(self, self.controller.queue)
+        self._closing = False
+        self._exit_question = None
         self.model = self.controller
         self.draft = self.controller.draft
         route, self.draft.operation = WorkspaceLayout.legacy_route(preferences.page)
@@ -173,6 +178,7 @@ class MainWindow(QMainWindow):
         self.render_timer.setInterval(30)
         self.render_timer.timeout.connect(self.render)
         self.controller.changed.connect(self.schedule_render)
+        self.controller.changed.connect(self._close_when_idle)
         self.controller.notice.connect(self.show_notice)
         self.controller.prepared.connect(self.prepared)
         self.controller.binaries_ready.connect(lambda _binaries: self.scan_capabilities())
@@ -382,6 +388,13 @@ class MainWindow(QMainWindow):
         paths, _ = QFileDialog.getOpenFileNames(self, 'Add local media files')
         if paths:
             self.controller.import_sources(tuple(Path(p) for p in paths))
+
+    def open_from_desktop(self, paths):
+        """Files passed on the command line or by a later launch of the application."""
+        self.run_monitor.show_window()
+        if paths:
+            self.shell.set_page('workspace')
+            self.controller.import_sources(tuple(Path(path) for path in paths))
 
     def choose_folder(self):
         folder = QFileDialog.getExistingDirectory(self, 'Add media folder')
@@ -1043,14 +1056,57 @@ class MainWindow(QMainWindow):
                        page=page, width=self.width() if self.remember_window.isChecked() else 1280,
                        height=self.height() if self.remember_window.isChecked() else 800, **extra)
 
+    def ask_to_stop(self):
+        if self._exit_question is not None:
+            self._exit_question.raise_()
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle(t('Processing is not finished'))
+        box.setText(t('Stop processing and exit?'))
+        box.setInformativeText(t('The file being processed now will be cancelled and its unfinished copy removed. '
+                                 'Source files stay intact. Files still waiting remain in the queue.'))
+        stop = box.addButton(t('Stop and exit'), QMessageBox.ButtonRole.DestructiveRole)
+        stay = box.addButton(t('Continue processing'), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(stay)
+        box.setEscapeButton(stay)
+        self._exit_question = box
+
+        def answered(_result):
+            self._exit_question = None
+            box.deleteLater()
+            if box.clickedButton() is stop:
+                self.stop_and_close()
+
+        box.finished.connect(answered)
+        box.open()
+
+    def stop_and_close(self):
+        self._closing = True
+        queue = self.controller.queue
+        queue.stop_after_current()
+        if queue.active is not None:
+            queue.active.cancel()
+        self.close()
+
+    def _close_when_idle(self):
+        if self._closing and not self.controller.busy and not self.controller.queue.running:
+            QTimer.singleShot(0, self.close)
+
     def closeEvent(self, event):
+        if self.controller.queue.running and not self._closing:
+            event.ignore()
+            self.ask_to_stop()
+            return
         if self.controller.busy or self.controller.queue.running:
+            # Workers own threads and child processes; let them stop, then close.
+            self._closing = True
             self.controller.cancel_import()
             self.capability_cancel.set()
             self.controller.validation_cancel.set()
-            self.show_notice('Cancel processing or wait for background work to finish before closing.')
+            self.show_notice(t('Finishing background work, then closing…'))
             event.ignore()
             return
+        self.run_monitor.stop()
         for dialog in tuple(self._dialogs):
             dialog.close()
         self.workspace_layout.save()

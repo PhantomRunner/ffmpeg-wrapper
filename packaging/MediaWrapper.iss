@@ -44,5 +44,15 @@ Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 Name: "{autoprograms}\FFmpeg Wrapper"; Filename: "{app}\MediaWrapper.exe"
 Name: "{autodesktop}\FFmpeg Wrapper"; Filename: "{app}\MediaWrapper.exe"; Tasks: desktopicon
 
+[Registry]
+; Offer the app in "Open with" without taking over any file association.
+Root: HKCU; Subkey: "Software\Classes\Applications\MediaWrapper.exe"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Applications\MediaWrapper.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "FFmpeg Wrapper"
+Root: HKCU; Subkey: "Software\Classes\Applications\MediaWrapper.exe\shell\open\command"; ValueType: string; ValueData: """{app}\MediaWrapper.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\Applications\MediaWrapper.exe\SupportedTypes"; ValueType: string; ValueName: ".mkv"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\MediaWrapper.exe\SupportedTypes"; ValueType: string; ValueName: ".mp4"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\MediaWrapper.exe\SupportedTypes"; ValueType: string; ValueName: ".mov"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\Applications\MediaWrapper.exe\SupportedTypes"; ValueType: string; ValueName: ".webm"; ValueData: ""
+
 ; Do not add UninstallDelete: only installer-owned files may be removed.
 ; User preferences, history, presets, sources, partials and outputs remain intact.

@@ -14,6 +14,12 @@ from media_wrapper.infrastructure.history_repository import HistoryRepository
 from media_wrapper.infrastructure.installation_guard import InstallationGuard
 from media_wrapper.infrastructure.preset_repository import PresetRepository
 from media_wrapper.infrastructure.settings_repository import SettingsRepository
+from media_wrapper.infrastructure.single_instance import (
+    InstanceServer,
+    file_arguments,
+    send_to_running,
+    server_name,
+)
 from media_wrapper.ui.flat_main_window import MainWindow
 
 
@@ -26,9 +32,14 @@ def main() -> int:
     )
     initialize_external_processes()
     app.setWindowIcon(QIcon(str(Path(__file__).parent / 'resources' / 'icon.svg')))
-    paths = None
+    smoke_test = '--smoke-test' in sys.argv
+    opened = file_arguments(sys.argv[1:])
+    paths = instance = None
     try:
         paths = resolve_app_paths()
+        instance = None if smoke_test else server_name(paths.data_dir)
+        if instance and send_to_running(instance, opened):
+            return 0
         diagnostics = configure_logging(paths)
     except OSError as error:
         diagnostics = configure_logging(None, str(error))
@@ -44,7 +55,13 @@ def main() -> int:
         app.aboutToQuit.connect(window.controller.queue.close_store)
         app.aboutToQuit.connect(window.deleteLater)
         window.show()
-        if '--smoke-test' in sys.argv:
+        if instance:
+            server = InstanceServer(instance, app)
+            server.opened.connect(window.open_from_desktop)
+            app.aboutToQuit.connect(server.close)
+        if opened:
+            QTimer.singleShot(0, lambda: window.open_from_desktop(opened))
+        if smoke_test:
             def finish_smoke() -> None:
                 if window.model.state.busy:
                     QTimer.singleShot(25, finish_smoke)

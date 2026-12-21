@@ -28,6 +28,7 @@
  "Compatible Audio Conversion": "Совместимый звук",
  "Completed": "Готово",
  "Container": "Контейнер",
+ "Continue processing": "Продолжить обработку",
  "Copy compatible original streams into Matroska.": "Подходящие дорожки копируются в MKV без изменений.",
  "Copy each audio track into a separate file with a compatible container.": "Каждая дорожка копируется в отдельный подходящий файл.",
  "Create a separate WAV for every audio track in a source.": "Отдельный WAV для каждой звуковой дорожки.",
@@ -54,6 +55,8 @@
  "FLAC audio": "Звук FLAC",
  "FPS sets output frames per second, including rational values such as 30000/1001. It changes motion cadence and potentially size. Keep original unless delivery requires conversion. Conversion can duplicate or drop frames and needs encoding; supported values must pass validation.": "Сколько кадров в секунду будет в результате, можно и дробью, например 30000/1001. Обычно лучше оставить как в исходном: при смене частоты кадры повторяются или пропадают.",
  "Failed": "Ошибка",
+ "Failed: {count}.": "Не удалось: {count}.",
+ "Finishing background work, then closing…": "Завершаю фоновую работу и закрываюсь…",
  "Frame rate": "Частота кадров",
  "GB": "ГБ",
  "H.264 in MOV with separate PCM audio tracks. Compatible 8-bit H.264 video can be copied.": "H.264 в MOV и отдельные дорожки PCM. Подходящее 8-битное видео H.264 можно копировать.",
@@ -76,6 +79,7 @@
  "MB/min": "МБ/мин",
  "MP3 audio": "Звук MP3",
  "Match Review": "Разбор матчей (1080p)",
+ "Media files added: {count}. Other files in the folder were skipped: {skipped}.": "Добавлено медиафайлов: {count}. Прочие файлы в папке пропущены: {skipped}.",
  "Metadata": "Метаданные",
  "MiB": "МиБ",
  "MiB is a requested output-size budget used to estimate bitrate from duration and overhead. Use when delivery has a size limit. Very small budgets may be invalid; two-pass H.264 is required and the final size can differ.": "Размер файла в МиБ. По нему и по длине записи подбирается битрейт. Нужны два прохода H.264. Слишком маленький размер программа не примет.",
@@ -88,6 +92,7 @@
  "Preparing sources and encoders": "Подготовка",
  "Preserve copies chapter markers; strip omits them. Keep chapters for navigation when supported. Some containers cannot preserve chapters and require explicit stripping; validation will not silently discard them.": "«Сохранить» переносит главы, «Удалить» убирает их. Не каждый контейнер умеет хранить главы, в таком случае программа попросит их удалить.",
  "Preserve keeps global and track tags; strip removes them. Preserve when descriptive information matters, strip when it should not be copied. Metadata may contain private text; preservation depends on container support and is verified.": "«Сохранить» переносит теги файла и дорожек, «Удалить» убирает их. В метаданных могут быть личные сведения.",
+ "Processing is not finished": "Обработка не закончена",
  "Quality (CRF)": "Качество (CRF)",
  "Quality controls visual fidelity with variable output size. Bitrate budgets data per second. Target size estimates a bitrate from duration. Use quality for fidelity, bitrate for delivery constraints and target for a size budget. Estimates are not guarantees; target mode supports the validated two-pass H.264 workflow.": "«Качество» держит одинаковую картинку, а размер получается разным. «Битрейт» задаёт поток данных в секунду. «Точный размер» подбирает битрейт по длине записи и кодирует H.264 в два прохода. Для хранения берите качество, для жёстких ограничений битрейт или размер.",
  "Rate control": "Режим качества",
@@ -104,9 +109,12 @@
  "Size per Minute": "Размер на минуту",
  "Size unknown until encoded.": "Размер станет известен после кодирования.",
  "Size varies with content and quality; no reliable estimate before encoding.": "Размер зависит от содержания и качества, заранее его не оценить.",
+ "Stop and exit": "Остановить и выйти",
+ "Stop processing and exit?": "Остановить обработку и выйти?",
  "Stream order": "Порядок дорожек",
  "Target File Size": "Точный размер файла",
  "Target size": "Нужный размер",
+ "The file being processed now will be cancelled and its unfinished copy removed. Source files stay intact. Files still waiting remain in the queue.": "Обработка текущего файла прервётся, а его незаконченная копия удалится. Исходные файлы не пострадают. Файлы, которые ещё ждут, останутся в очереди.",
  "The file format packages selected streams. It affects player compatibility, not quality by itself. Choose a format your player accepts. Every stream must be compatible; changing the extension alone does not convert codecs.": "Контейнер упаковывает выбранные дорожки в один файл. Он влияет на то, где файл откроется, но сам по себе не меняет качество. Каждая дорожка должна подходить контейнеру: простая смена расширения ничего не перекодирует.",
  "The file or process could not be accessed. Check paths and permissions.": "Нет доступа к файлу или процессу. Проверьте пути и права.",
  "The operation timed out. Check the selected binaries and file access, then retry.": "Время ожидания вышло. Проверьте выбранный FFmpeg и доступ к файлам и повторите.",
@@ -143,6 +151,11 @@
   "{n} файл",
   "{n} файла",
   "{n} файлов"
+ ],
+ "{n} files are ready.": [
+  "Готов {n} файл.",
+  "Готово {n} файла.",
+  "Готово {n} файлов."
  ],
  "{operation} failed. {advice}": "Не удалось: {operation}. {advice}"
 }

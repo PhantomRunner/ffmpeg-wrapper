@@ -70,7 +70,10 @@ def assemble_appdir(bundle: Path, destination: Path, icon: Path) -> None:
     (destination / 'media-wrapper.desktop').write_text(
         '[Desktop Entry]\nType=Application\nName=Media Wrapper\n'
         'Comment=Inspect, remux, convert and compress media\n'
-        'Exec=AppRun\nIcon=media-wrapper\nTerminal=false\nCategories=AudioVideo;Video;\n',
+        'Exec=AppRun %F\nIcon=media-wrapper\nTerminal=false\nCategories=AudioVideo;Video;\n'
+        'MimeType=video/mp4;video/x-matroska;video/quicktime;video/webm;video/x-msvideo;video/mp2t;'
+        'audio/mpeg;audio/flac;audio/x-wav;audio/mp4;audio/ogg;\n'
+        'Comment[ru]=Сжатие и конвертация видео и звука\n',
         encoding='utf-8')
 
 

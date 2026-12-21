@@ -5,14 +5,26 @@ from pathlib import Path
 from threading import Event
 
 
+# Used only when a whole folder is added; an explicitly chosen file is always inspected.
+MEDIA_EXTENSIONS = frozenset(
+    '3g2 3gp aac ac3 aif aiff alac amr ape asf avi avif dts dv eac3 f4v flac flv gxf h264 h265 hevc ivf m2t m2ts m4a '
+    'm4b m4v mj2 mka mkv mov mp2 mp3 mp4 mpe mpeg mpg mts mxf nut oga ogg ogm ogv opus qt rm rmvb tak tta ts vob w64 '
+    'wav webm wma wmv wtv wv y4m'.split())
+
+
+def is_media_name(name: str) -> bool:
+    return Path(name).suffix[1:].lower() in MEDIA_EXTENSIONS
+
+
 @dataclass(frozen=True)
 class ImportResult:
     paths: tuple[Path, ...]
     errors: tuple[str, ...]
+    skipped: int = 0
 
 
 def discover_sources(paths: tuple[Path, ...], event: Event, *, recursive=True) -> ImportResult:
-    found, errors = {}, []
+    found, errors, skipped = {}, [], 0
     for path in paths:
         if event.is_set():
             break
@@ -27,6 +39,9 @@ def discover_sources(paths: tuple[Path, ...], event: Event, *, recursive=True) -
                     for name in sorted(files):
                         if event.is_set():
                             break
+                        if not is_media_name(name):
+                            skipped += 1
+                            continue
                         candidate = Path(directory) / name
                         try:
                             if candidate.is_file():
@@ -39,4 +54,4 @@ def discover_sources(paths: tuple[Path, ...], event: Event, *, recursive=True) -
                 errors.append(f'{path}: not a regular file or directory')
         except (OSError, RuntimeError) as error:
             errors.append(f'{path}: {error}')
-    return ImportResult(tuple(found), tuple(errors))
+    return ImportResult(tuple(found), tuple(errors), skipped)
