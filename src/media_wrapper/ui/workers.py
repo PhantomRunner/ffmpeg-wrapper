@@ -133,6 +133,36 @@ class CapabilityWorker(QObject):
             self.failed.emit(report_failure('Capability scan', exc))
 
 
+class InstallWorker(QObject):
+    """Download FFmpeg; progress is reported once per percent, not once per block."""
+    finished = Signal(object)
+    failed = Signal(str)
+    progress = Signal(object)
+
+    def __init__(self, tools_dir: Path, event: Event, package) -> None:
+        super().__init__()
+        self.tools_dir, self.cancel_event, self.package = tools_dir, event, package
+        self._percent = -1
+
+    def _report(self, fraction: float) -> None:
+        percent = int(fraction * 100)
+        if percent != self._percent:
+            self._percent = percent
+            self.progress.emit(fraction)
+
+    @Slot()
+    def run(self) -> None:
+        from media_wrapper.infrastructure.ffmpeg.installer import InstallError, install_ffmpeg
+        try:
+            self.finished.emit(install_ffmpeg(self.tools_dir, self.cancel_event, self._report, self.package))
+        except OperationCancelled:
+            self.failed.emit('')
+        except InstallError as error:
+            self.failed.emit(str(error))
+        except Exception as error:  # noqa: BLE001 - worker boundary
+            self.failed.emit(report_failure('FFmpeg download', error))
+
+
 class ServiceWorker(QObject):
     """Short I/O/application work off the event loop, with the usual error boundary."""
     finished = Signal(object)

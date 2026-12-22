@@ -87,6 +87,7 @@ class DraftController(QObject):
     changed = Signal()
     notice = Signal(str)
     prepared = Signal(object, str)
+    install_progress = Signal(float)
     binaries_ready = Signal(object)
 
     def __init__(self, parent=None, *, multiple_outputs=False):
@@ -128,7 +129,7 @@ class DraftController(QObject):
         call = BackgroundCall(role, worker, self, self.generation)
         self.calls[role], self.callbacks[role] = call, (callback, on_error)
         call.done.connect(self._completed, Qt.ConnectionType.QueuedConnection)
-        call.progress.connect(self._progress, Qt.ConnectionType.QueuedConnection)
+        call.progress.connect(self._installing if role == 'install' else self._progress, Qt.ConnectionType.QueuedConnection)
         call.thread.start()
         self.changed.emit()
         return True
@@ -145,7 +146,8 @@ class DraftController(QObject):
         else:
             if role in ('detect', 'capabilities'):
                 self.status = str(value)
-            self.notice.emit(str(value))
+            if value:
+                self.notice.emit(str(value))
             if on_error:
                 on_error(str(value))
         if role == 'import' and self.pending_import:
@@ -229,6 +231,10 @@ class DraftController(QObject):
             record, fingerprint = value
             self._accept_inspection(record, fingerprint)
             self.changed.emit()
+
+    @Slot(int, object)
+    def _installing(self, _generation, fraction):
+        self.install_progress.emit(fraction)
 
     def _accept_inspection(self, record, fingerprint=None):
         item_id = self.draft._paths.get(record.path)
