@@ -103,6 +103,7 @@
  "Select a working FFmpeg installation in Settings before starting recovered jobs.": "Прежде чем запускать восстановленные задания, выберите рабочий FFmpeg в настройках.",
  "Select an absolute maximum and verify the output size before publication.": "Задайте предел размера, он проверяется перед сохранением.",
  "Select at least one stream for an estimate.": "Выберите хотя бы одну дорожку.",
+ "Selected": "Выбрано",
  "Set a file-size budget based on the full duration of each source.": "Предел размера зависит от длины каждого файла.",
  "Settings load": "загрузка настроек",
  "Settings save": "сохранение настроек",
@@ -138,6 +139,7 @@
  "Verifying output": "Проверка результата",
  "Video bitrate": "Битрейт видео",
  "WAVE audio": "Звук WAV",
+ "What should be done with the files?": "Что сделать с файлами?",
  "Width and height set output pixel dimensions. Reducing resolution can lower size but removes detail. Use for delivery dimensions. This workflow requires both positive even dimensions and a video encoder; exact scaling can change aspect ratio. Keep both original to avoid scaling.": "Размер картинки в пикселях. Уменьшение сокращает файл, но убирает детали. Можно задать только одну сторону: пропорции сохранятся. При копировании видео размер изменить нельзя.",
  "attachment": "вложение",
  "audio": "звук",
@@ -153,6 +155,7 @@
  "stream": "дорожка",
  "subtitle": "субтитры",
  "video": "видео",
+ "warning": "предупреждение",
  "{error}. Check the input, destination and selected binaries.": "{error}. Проверьте исходный файл, папку результата и выбранный FFmpeg.",
  "{n} files": [
   "{n} файл",
