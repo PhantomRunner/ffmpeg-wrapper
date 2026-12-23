@@ -87,6 +87,7 @@ class DraftController(QObject):
     changed = Signal()
     notice = Signal(str)
     prepared = Signal(object, str)
+    rejected = Signal(str, str)
     install_progress = Signal(float)
     binaries_ready = Signal(object)
 
@@ -317,7 +318,7 @@ class DraftController(QObject):
         else:
             self.prepare('validate')
 
-    def prepare(self, action='validate'):
+    def prepare(self, action='validate', output_ids=None):
         from media_wrapper.application.draft_service import (
             prepare_draft,
             snapshot_draft,
@@ -328,7 +329,7 @@ class DraftController(QObject):
         if not self.binaries:
             self.notice.emit('Detect FFmpeg and FFprobe in Settings first.')
             return
-        snapshot = snapshot_draft(self.draft)
+        snapshot = snapshot_draft(self.draft, output_ids)
         if not snapshot.inputs:
             self.notice.emit('Include at least one output.')
             return
@@ -337,16 +338,19 @@ class DraftController(QObject):
         self.validation_cancel = Event()
         event, reserved = self.validation_cancel, self.reserved()
         self.service('prepare', lambda: prepare_draft(snapshot, binaries, capabilities, reserved, event),
-                     lambda result: self._prepared(result, action, generation, binaries, capabilities, reserved))
+                     lambda result: self._prepared(result, action, generation, binaries, capabilities, reserved),
+                     lambda error: self.rejected.emit(action, error))
 
     def _prepared(self, result, action, generation, binaries, capabilities, reserved):
         if self.validation_cancel.is_set():
             self.notice.emit('Validation cancelled.')
+            self.rejected.emit(action, 'Validation cancelled.')
             return
         if (result.snapshot.revision != self.draft.revision or generation != self.generation
                 or binaries != self.binaries or capabilities is not self.capabilities
                 or not set(self.reserved()) <= set(reserved)):
             self.notice.emit('The draft changed during validation. Validate the current settings again.')
+            self.rejected.emit(action, '')
             return
         self.preparation = result
         self.prepared_reserved = reserved
@@ -356,7 +360,7 @@ class DraftController(QObject):
             self.watcher.addPaths(sorted(paths))
         self.prepared.emit(result, action)
 
-    def enqueue_prepared(self, result, start=False):
+    def enqueue_prepared(self, result, start=False, *, announce=True):
         if result is not self.preparation or result.snapshot.revision != self.draft.revision:
             self.notice.emit('Validation is stale. Validate again before adding jobs.')
             return ()
@@ -380,7 +384,8 @@ class DraftController(QObject):
         if start and records:
             self.queue.start()
         skipped = len(result.items) - len(records)
-        self.notice.emit(f'Added {len(records)} job(s); {skipped} blocked output(s) remain in Workspace.')
+        if announce:
+            self.notice.emit(f'Added {len(records)} job(s); {skipped} blocked output(s) remain in Workspace.')
         self.changed.emit()
         return records
 

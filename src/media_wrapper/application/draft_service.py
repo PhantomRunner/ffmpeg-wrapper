@@ -72,11 +72,13 @@ class PreparedDraft:
         return tuple(item for item in self.items if item.plan is not None and item.validation.ready)
 
 
-def snapshot_draft(draft) -> DraftSnapshot:
+def snapshot_draft(draft, output_ids=None) -> DraftSnapshot:
+    """Included outputs, or exactly the named ones when the caller processes a subset."""
     inputs = []
     configurations = (
         ((draft.items[output.source_id], output, output.operation)
-         for output in draft.outputs.values() if output.included)
+         for output in draft.outputs.values()
+         if (output.included if output_ids is None else output.id in output_ids))
         if draft.multiple_outputs else
         ((item, item, draft.operation) for item in draft.items.values() if item.included)
     )
