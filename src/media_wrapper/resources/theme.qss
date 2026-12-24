@@ -75,6 +75,32 @@ QToolButton::menu-button { border: none; width: 18px; }
 QPushButton[variant="help"] { background: transparent; color: $secondary; border: 1px solid $border; border-radius: 7px; padding: 0px; min-height: 0px; font-size: 11px; }
 QPushButton[variant="help"]:hover, QPushButton[variant="help"]:focus { color: $accent; background: $selection; border-color: $accent; }
 
+/* The simple screen is also used by touch: every target is at least 44 px high. */
+QPushButton[variant="segment"] { min-height: 34px; padding: 4px 6px; }
+QPushButton[variant="large"] { min-height: 34px; padding: 4px 14px; }
+QPushButton[variant="quiet"] { min-height: 34px; padding: 4px 10px; background: transparent; border-color: transparent; color: $secondary; text-align: left; }
+QPushButton[variant="quiet"]:hover { background: $control; color: $text; }
+QPushButton[variant="quiet"]:focus { border-color: $accent; }
+QFrame#dropZone { background: $subtle; border: 2px dashed $border; border-radius: 12px; }
+QFrame#dropZone[active="true"] { background: $selection; border-color: $accent; }
+QLabel[role="homeTitle"] { font-size: 17px; font-weight: 600; }
+QFrame[role="notice"] { background: $selection; border: 1px solid $border; border-radius: ${radius}px; }
+QPushButton[variant="segment"]:checked:disabled { background: $selection; color: $accent; border-color: $border; }
+QPushButton[variant="rowAction"] { background: transparent; border-color: transparent; padding: 0px; min-height: 0px; }
+QPushButton[variant="rowAction"]:hover { background: $hover; }
+QPushButton[variant="rowAction"]:focus { border-color: $accent; }
+QWidget#homePage { background: $background; }
+QFrame#dropZone QPushButton { min-height: 34px; padding: 4px 14px; }
+QFrame#goalPanel { background: $panel; border: 1px solid $border; border-radius: 10px; }
+QWidget#homePage QScrollArea, QWidget#homePage QScrollArea > QWidget > QWidget { background: transparent; }
+QFrame[role="fileRow"] { background: $panel; border: 1px solid $border; border-radius: 8px; }
+QFrame[role="fileRow"]:focus { border-color: $accent; }
+QLabel[role="fileName"] { font-weight: 600; }
+QLabel[role="problem"], QLabel[tone="problem"] { color: $warning; }
+QLabel[tone="success"] { color: $success; }
+QLabel[tone="active"] { color: $processing; }
+QLabel[tone="plain"] { color: $secondary; }
+
 /* Text fields, pickers and explicit arrows replace platform subcontrols. */
 QLineEdit, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QComboBox {
     background: $background; color: $text; border: 1px solid $border;

@@ -61,6 +61,11 @@ class ActionButton(QPushButton):
         self.setIconSize(QSize(16, 16))
         self._refresh_icon()
 
+    def set_icon(self, name: str) -> None:
+        """For texts whose wording, for example in another language, does not select an icon."""
+        self._icon_name = name
+        self._refresh_icon()
+
     def _refresh_icon(self) -> None:
         if self._icon_name:
             colors = theme_colors(self.window().property('themeResolved'))
