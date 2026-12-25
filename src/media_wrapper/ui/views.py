@@ -265,7 +265,8 @@ class SettingsView(QWidget):
 
         installation = section('FFmpeg installation')
         self.mode = ReadableComboBox()
-        self.mode.addItems(['external', 'bundled'])
+        for mode in ('external', 'bundled'):
+            self.mode.addItem(mode, mode)
         self.mode.setToolTip('External uses PATH or your chosen folder. Bundled requires an explicit folder; there is no fallback.')
         self.folder = QLineEdit()
         self.folder.setPlaceholderText('Optional bin directory (external: empty = PATH)')

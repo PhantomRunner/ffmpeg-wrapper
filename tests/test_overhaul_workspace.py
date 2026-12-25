@@ -56,6 +56,7 @@ def test_output_rows_queue_independently(flat_window, sample):  # noqa: F811
 
 def test_inspector_focus_filter_and_keyboard_inclusion(flat_window, sample, tmp_path):  # noqa: F811
     app, window = flat_window
+    window.shell.set_page('workspace')
     original = sample[1].media.path
     copy = tmp_path / 'different.wav'
     copy.write_bytes(original.read_bytes())
@@ -103,6 +104,7 @@ def test_theme_and_results_routes(flat_window):  # noqa: F811
 
 def test_narrow_window_settings_use_available_width(flat_window, sample):  # noqa: F811
     app, window = flat_window
+    window.shell.set_page('workspace')
     window.controller.import_sources((sample[1].media.path,))
     wait(app, lambda: not window.controller.busy)
     window.resize(900, 760)

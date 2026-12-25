@@ -1,4 +1,7 @@
 """Keep file pickers, notifications and help in the same window design."""
+import sys
+from contextlib import contextmanager
+
 from PySide6.QtCore import QEvent, QFileInfo, QObject, QSize, Qt
 from PySide6.QtWidgets import (
     QApplication,
@@ -14,6 +17,21 @@ from PySide6.QtWidgets import (
 
 from media_wrapper.ui.theme import apply_theme, theme_colors
 from media_wrapper.ui.theme.icons import icon
+
+
+@contextmanager
+def system_dialogs():
+    """Let the simple screen use the familiar Windows file chooser with its places and search.
+
+    Elsewhere the packaged Qt has no matching desktop plugin, so the themed one stays.
+    """
+    attribute = Qt.ApplicationAttribute.AA_DontUseNativeDialogs
+    themed = QApplication.testAttribute(attribute)
+    QApplication.setAttribute(attribute, themed and sys.platform != 'win32')
+    try:
+        yield
+    finally:
+        QApplication.setAttribute(attribute, themed)
 
 
 class FileIcons(QFileIconProvider):

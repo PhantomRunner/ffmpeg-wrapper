@@ -28,28 +28,40 @@ from PySide6.QtWidgets import (
 )
 
 from media_wrapper.domain.draft import DraftState, default_options
+from media_wrapper.domain.goals import clean_options
 from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskStatus
 from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
-from media_wrapper.i18n import t
+from media_wrapper.i18n import language, resolve_language, t
+from media_wrapper.infrastructure.ffmpeg.installer import linux_command, package_for_platform
 from media_wrapper.ui.draft_controller import DraftController
+from media_wrapper.ui.home_page import HomePage
+from media_wrapper.ui.home_session import HomeSession
 from media_wrapper.ui.queue_page import TERMINAL, QueuePage
 from media_wrapper.ui.run_monitor import RunMonitor
 from media_wrapper.ui.settings_inspector import SettingsInspector
 from media_wrapper.ui.shell import AppShell, WorkspaceLayout, WorkspaceToolbar
 from media_wrapper.ui.source_tree import SourceTree, SourceTreeModel
 from media_wrapper.ui.theme import apply_theme
-from media_wrapper.ui.theme.dialogs import DialogTheme
+from media_wrapper.ui.theme.dialogs import DialogTheme, system_dialogs
 from media_wrapper.ui.views import SettingsView
 from media_wrapper.ui.widgets.combo_box import ReadableComboBox
 from media_wrapper.ui.widgets.controls import ActionButton, FieldRow
-from media_wrapper.ui.workers import CapabilityWorker
+from media_wrapper.ui.widgets.motion import set_motion
+from media_wrapper.ui.widgets.setup_card import SetupCard
+from media_wrapper.ui.workers import CapabilityWorker, InstallWorker
+
+
+def media_file_filter():
+    from media_wrapper.application.import_service import MEDIA_EXTENSIONS
+    patterns = ' '.join(f'*.{extension}' for extension in sorted(MEDIA_EXTENSIONS))
+    return f"{t('Video and audio')} ({patterns});;{t('All files')} (*)"
 
 
 class MainWindow(QMainWindow):
     def __init__(self, diagnostic_status='', settings_service=None, layout_settings: QSettings | None = None,
-                 history_repository=None, preset_repository=None, queue_storage=None):
+                 history_repository=None, preset_repository=None, queue_storage=None, tools_dir=None):
         super().__init__()
         self.setWindowTitle('MediaWrapper')
         self.setMinimumSize(760, 600)
@@ -57,6 +69,7 @@ class MainWindow(QMainWindow):
         self.settings_service = settings_service
         self.preferences_loaded = settings_service.load() if settings_service else WorkbenchPreferences()
         preferences = self.preferences_loaded
+        set_motion(getattr(preferences, 'motion', 'system'))
         apply_theme(self, getattr(preferences, 'theme', 'system'))
         QApplication.instance().styleHints().colorSchemeChanged.connect(self.system_theme_changed)
         self.resize(max(1024, preferences.width), max(680, preferences.height))
@@ -71,7 +84,8 @@ class MainWindow(QMainWindow):
                                     'template': getattr(preferences, 'naming_template', '{name}_{operation}'),
                                     'auto_number': getattr(preferences, 'auto_number', False)}
         self.run_monitor = RunMonitor(self, self.controller.queue)
-        self._closing = False
+        self.tools_dir, self.install_cancel = tools_dir, Event()
+        self._closing = self._detected_once = False
         self._exit_question = None
         self.model = self.controller
         self.draft = self.controller.draft
@@ -159,15 +173,18 @@ class MainWindow(QMainWindow):
         self.settings_warning.setProperty('validation', 'error')
         self.settings_warning.setVisible(bool(self.settings_warning.text()))
         self.settings_view.layout().insertWidget(1, self.settings_warning)
-        self.settings_view.mode.setCurrentText(preferences.binary_mode)
+        self.settings_view.mode.setCurrentIndex(self.settings_view.mode.findData(preferences.binary_mode))
         self.settings_view.folder.setText(preferences.binary_directory)
         self.settings_view.log_level.setCurrentText(preferences.log_level)
         self.settings_view.gpu_device.setText(getattr(preferences, 'gpu_device', ''))
+        self.settings_view.test_gpu.setChecked(getattr(preferences, 'gpu_tests', True))
         self.add_preferences_controls()
         settings_scroll = QScrollArea()
         settings_scroll.setWidgetResizable(True)
         settings_scroll.setWidget(self.settings_view)
-        self.shell = AppShell(self.workspace_page, self.queue_page, settings_scroll, results=True)
+        self.home = self.build_home(preferences)
+        self.shell = AppShell(self.workspace_page, self.queue_page, settings_scroll, results=True, home=self.home)
+        self.shell.set_expert(getattr(preferences, 'expert', False))
         self.shell.page_changed.connect(lambda route: self.queue_page.set_results_mode(route == 'results'))
         self.setCentralWidget(self.shell)
         self.statusBar().showMessage(diagnostic_status)
@@ -224,9 +241,10 @@ class MainWindow(QMainWindow):
         self.set_log_level(preferences.log_level)
         for key, action in (('Ctrl+O', self.choose_files),
                             ('Ctrl+,', lambda: self.shell.set_page('settings')),
-                            ('Alt+1', lambda: self.shell.set_page('workspace')),
-                            ('Alt+2', lambda: self.shell.set_page('queue')),
-                            ('Alt+3', lambda: self.shell.set_page('results')),
+                            ('Alt+Home', lambda: self.shell.set_page('home')),
+                            ('Alt+1', lambda: self.expert_page('workspace')),
+                            ('Alt+2', lambda: self.expert_page('queue')),
+                            ('Alt+3', lambda: self.expert_page('results')),
                             ('Ctrl+I', self.inspect_source),
                             ('Ctrl+Return', self.primary_action)):
             QShortcut(key, self, activated=action)
@@ -326,6 +344,7 @@ class MainWindow(QMainWindow):
             self.cancel_probe.setVisible('probe' in controller.calls or 'import' in controller.calls)
             self.import_status.setText(f'{len(self.draft.items)} input file(s)' + (' · Probing…' if 'probe' in controller.calls else ''))
             self.queue_page.render(controller.queue, controller.busy)
+            self.render_home()
             self.settings_view.status.setText(controller.status)
             self.settings_view.scan_button.setEnabled(bool(self.binaries) and 'capabilities' not in controller.calls)
             self.settings_view.cancel_scan.setEnabled('capabilities' in controller.calls)
@@ -383,9 +402,18 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(text)
         self.statusBar().setToolTip(text)
 
+    def show_files_page(self):
+        if self.shell.page != 'workspace':
+            self.shell.set_page('home')
+
+    def expert_page(self, route):
+        if self.shell.expert.isChecked():
+            self.shell.set_page(route)
+
     def choose_files(self):
-        self.shell.set_page('workspace')
-        paths, _ = QFileDialog.getOpenFileNames(self, 'Add local media files')
+        self.show_files_page()
+        with system_dialogs():
+            paths, _ = QFileDialog.getOpenFileNames(self, t('Add local media files'), '', media_file_filter())
         if paths:
             self.controller.import_sources(tuple(Path(p) for p in paths))
 
@@ -393,11 +421,12 @@ class MainWindow(QMainWindow):
         """Files passed on the command line or by a later launch of the application."""
         self.run_monitor.show_window()
         if paths:
-            self.shell.set_page('workspace')
+            self.show_files_page()
             self.controller.import_sources(tuple(Path(path) for path in paths))
 
     def choose_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, 'Add media folder')
+        with system_dialogs():
+            folder = QFileDialog.getExistingDirectory(self, t('Add media folder'))
         if folder:
             self.controller.import_sources((Path(folder),), recursive=self.include_subfolders.isChecked())
 
@@ -510,6 +539,8 @@ class MainWindow(QMainWindow):
             self.controller.prepare('start')
         elif self.shell.page == 'queue':
             self.controller.queue.start()
+        elif self.shell.page == 'home':
+            self.home_session.start()
 
     def prepared(self, result, action):
         self.render()
@@ -640,7 +671,8 @@ class MainWindow(QMainWindow):
         self.controller.changed.emit()
 
     def detect(self):
-        self.controller.detect(self.settings_view.mode.currentText(), self.settings_view.folder.text().strip() or None)
+        self._detected_once = True
+        self.controller.detect(self.settings_view.mode.currentData(), self.settings_view.folder.text().strip() or None)
 
     def binary_selection_changed(self, *_):
         self.capability_cancel.set()
@@ -664,7 +696,7 @@ class MainWindow(QMainWindow):
         from media_wrapper.infrastructure.ffmpeg.binary_resolver import (
             sidecar_directory,
         )
-        self.settings_view.mode.setCurrentText('bundled')
+        self.settings_view.mode.setCurrentIndex(self.settings_view.mode.findData('bundled'))
         self.settings_view.folder.setText(str(sidecar_directory()))
         self.detect()
 
@@ -675,6 +707,7 @@ class MainWindow(QMainWindow):
             return
         if self.binaries:
             self.capability_cancel = Event()
+            self.controller.capabilities = None
             worker = CapabilityWorker(self.binaries, self.capability_cancel, self.settings_view.test_gpu.isChecked(),
                                       self.settings_view.gpu_device.text().strip() or None, include_encoder_help=False)
             generation, binaries = self.controller.generation, self.binaries
@@ -724,6 +757,23 @@ class MainWindow(QMainWindow):
         self.theme_picker.setCurrentIndex(self.theme_picker.findData(getattr(preferences, 'theme', 'system')))
         self.theme_picker.currentIndexChanged.connect(self.change_theme)
         layout.addWidget(FieldRow('Theme', self.theme_picker))
+        self.language_picker = ReadableComboBox()
+        for label, value in ((t('System'), 'system'), ('English', 'en'), ('Русский', 'ru')):
+            self.language_picker.addItem(label, value)
+        self.language_picker.setCurrentIndex(self.language_picker.findData(getattr(preferences, 'language', 'system')))
+        layout.addWidget(FieldRow('Language', self.language_picker))
+        self.language_note = QLabel('Restart MediaWrapper to change the language. / Перезапустите MediaWrapper, чтобы сменить язык.')
+        self.language_note.setProperty('role', 'fieldHelp')
+        self.language_note.setWordWrap(True)
+        self.language_note.hide()
+        self.language_picker.currentIndexChanged.connect(self.change_language)
+        layout.addWidget(self.language_note)
+        self.motion_picker = ReadableComboBox()
+        for label, value in ((t('System'), 'system'), (t('On'), 'full'), (t('Off'), 'reduced')):
+            self.motion_picker.addItem(label, value)
+        self.motion_picker.setCurrentIndex(self.motion_picker.findData(getattr(preferences, 'motion', 'system')))
+        self.motion_picker.currentIndexChanged.connect(lambda _index: set_motion(self.motion_picker.currentData()))
+        layout.addWidget(FieldRow('Animation', self.motion_picker))
         messages = ActionButton('View application messages')
         messages.clicked.connect(lambda: self.show_text('Application messages', '\n\n'.join(self.messages) or 'No application messages.'))
         layout.addWidget(messages)
@@ -731,6 +781,74 @@ class MainWindow(QMainWindow):
         self.default_template.editingFinished.connect(self.defaults_changed)
         self.default_auto_number.toggled.connect(self.defaults_changed)
         self.settings_view.layout().insertWidget(3, box)
+
+    def build_home(self, preferences):
+        """The simple screen shares the draft, the queue and the defaults with the editor."""
+        package = package_for_platform() if self.tools_dir else None
+        self.setup = SetupCard(package, linux_command())
+        self.setup.hide()
+        self.setup.download_requested.connect(self.install_ffmpeg)
+        self.setup.cancel_requested.connect(lambda: self.install_cancel.set())
+        self.setup.folder_requested.connect(self.choose_ffmpeg_folder)
+        self.setup.check_requested.connect(self.detect)
+        self.controller.install_progress.connect(self.setup.show_progress)
+        self.home_session = HomeSession(self.controller, getattr(preferences, 'goal', 'store'),
+                                        clean_options(getattr(preferences, 'goal_options', {})), self)
+        # The full list is shown until someone has started a run; later the last choice is enough.
+        home = HomePage(self.home_session, self.setup, first_run=not getattr(preferences, 'goal_used', False))
+        home.files_requested.connect(self.choose_files)
+        home.folder_requested.connect(self.choose_folder)
+        home.dropped.connect(self.controller.import_sources)
+        home.destination_requested.connect(self.choose_home_folder)
+        home.details_requested.connect(lambda record: self.show_text(t('Technical details'), record.error + '\n\n' + record.log))
+        home.queue_started.connect(self.controller.queue.start)
+        home.queue_dismissed.connect(self.controller.remove_pending)
+        home.action.clicked.connect(lambda: home.picker.set_expanded(False))
+        self.home_session.changed.connect(self.schedule_render)
+        return home
+
+    def render_home(self):
+        controller = self.controller
+        installing = 'install' in controller.calls
+        self.setup.setVisible(installing or not self.binaries and 'detect' not in controller.calls and self._detected_once)
+        self.home.refresh()
+
+    def choose_home_folder(self):
+        with system_dialogs():
+            folder = QFileDialog.getExistingDirectory(self, t('Where to save the results'), self.home_session.folder)
+        if folder:
+            self.home_session.choose(folder=folder)
+            self.default_folder.setText(folder)
+
+    def choose_ffmpeg_folder(self):
+        with system_dialogs():
+            folder = QFileDialog.getExistingDirectory(self, t('Choose the folder with FFmpeg and FFprobe'))
+        if folder:
+            # The usual download has the programs in a "bin" folder inside the chosen one.
+            nested = Path(folder) / 'bin'
+            self.use_ffmpeg(nested if nested.is_dir() else Path(folder))
+
+    def use_ffmpeg(self, folder):
+        self.settings_view.mode.setCurrentIndex(self.settings_view.mode.findData('external'))
+        self.settings_view.folder.setText(str(folder))
+        self.detect()
+        if self.settings_service:
+            self.settings_service.save(self.preferences())
+
+    def install_ffmpeg(self):
+        if 'install' in self.controller.calls or self.setup.package is None:
+            return
+        self.install_cancel = Event()
+        worker = InstallWorker(self.tools_dir, self.install_cancel, self.setup.package)
+        self.setup.show_progress(0)
+        self.controller.launch('install', worker, self.ffmpeg_installed, lambda error: self.setup.show_idle(t(error) if error else ''))
+
+    def ffmpeg_installed(self, folder):
+        self.setup.show_idle()
+        self.use_ffmpeg(folder)
+
+    def change_language(self, *_):
+        self.language_note.setVisible(resolve_language(self.language_picker.currentData()) != language())
 
     def theme_mode(self):
         return self.theme_picker.currentData() if hasattr(self, 'theme_picker') else self.property('themeMode') or 'system'
@@ -754,6 +872,7 @@ class MainWindow(QMainWindow):
             return
         self.controller.defaults.update(folder=self.default_folder.text(), template=self.default_template.text(),
                                         auto_number=self.default_auto_number.isChecked())
+        self.home_session.choose()
 
     def set_log_level(self, level):
         from media_wrapper.application.diagnostic_service import set_log_level
@@ -1050,9 +1169,13 @@ class MainWindow(QMainWindow):
                      'naming_template': self.controller.defaults.get('template', '{name}_{operation}'),
                      'auto_number': self.default_auto_number.isChecked(),
                      'remember_window': self.remember_window.isChecked(), 'gpu_device': self.settings_view.gpu_device.text(),
-                     'theme': self.theme_mode()}
+                     'theme': self.theme_mode(), 'expert': self.shell.expert.isChecked(),
+                     'language': self.language_picker.currentData(), 'motion': self.motion_picker.currentData(),
+                     'gpu_tests': self.settings_view.test_gpu.isChecked(), 'goal': self.home_session.goal,
+                     'goal_options': dict(self.home_session.options),
+                     'goal_used': getattr(self.preferences_loaded, 'goal_used', False) or bool(self.home_session.records)}
         return replace(self.preferences_loaded, log_level=self.settings_view.log_level.currentText(),
-                       binary_mode=self.settings_view.mode.currentText(), binary_directory=self.settings_view.folder.text(),
+                       binary_mode=self.settings_view.mode.currentData(), binary_directory=self.settings_view.folder.text(),
                        page=page, width=self.width() if self.remember_window.isChecked() else 1280,
                        height=self.height() if self.remember_window.isChecked() else 800, **extra)
 
@@ -1102,6 +1225,7 @@ class MainWindow(QMainWindow):
             self._closing = True
             self.controller.cancel_import()
             self.capability_cancel.set()
+            self.install_cancel.set()
             self.controller.validation_cancel.set()
             self.show_notice(t('Finishing background work, then closing…'))
             event.ignore()

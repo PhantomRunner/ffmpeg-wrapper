@@ -1,9 +1,11 @@
 """Version-2 workbench preferences, with lossless reads of version-1 choices."""
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
+from media_wrapper.domain.goals import GOALS, clean_options, default_options
 from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.output_naming import draft_output_name
 from media_wrapper.domain.preferences import Preferences
+from media_wrapper.i18n import LANGUAGES
 
 
 @dataclass(frozen=True)
@@ -12,7 +14,7 @@ class WorkbenchPreferences(Preferences):
     width: int = 1280
     height: int = 800
     page: int = 1
-    route: str = 'workspace'
+    route: str = 'home'
     operation: str = 'remux'
     output_folder: str = ''
     naming_template: str = '{name}_{operation}'
@@ -20,6 +22,13 @@ class WorkbenchPreferences(Preferences):
     remember_window: bool = True
     gpu_device: str = ''
     theme: str = 'system'
+    expert: bool = False
+    language: str = 'system'
+    motion: str = 'system'
+    gpu_tests: bool = True
+    goal: str = 'store'
+    goal_used: bool = False
+    goal_options: dict[str, str] = field(default_factory=default_options)
 
     @classmethod
     def from_dict(cls, payload):
@@ -39,17 +48,27 @@ class WorkbenchPreferences(Preferences):
             raise ValueError('Unsupported settings version or unknown fields; preserve the original document')
         values = asdict(cls())
         values.update(payload)
+        if 'expert' not in payload:
+            # Saved by a version that only had the editor: keep it one click away.
+            values.update(route='home', expert=True)
+        values['goal_options'] = clean_options(values['goal_options'])
         legacy_keys = set(asdict(Preferences()))
         Preferences.from_dict({key: 1 if key == 'version' else values[key] for key in legacy_keys})
-        if values['route'] not in ('workspace', 'queue', 'results', 'settings'):
+        if values['route'] not in ('home', 'workspace', 'queue', 'results', 'settings'):
             raise ValueError('Invalid page route')
         if values['theme'] not in ('system', 'light', 'dark'):
             raise ValueError('Invalid theme')
+        if values['language'] not in ('system', *LANGUAGES):
+            raise ValueError('Invalid language')
+        if values['motion'] not in ('system', 'full', 'reduced'):
+            raise ValueError('Invalid motion preference')
+        if values['goal'] not in GOALS:
+            raise ValueError('Invalid goal')
         operation = MediaOperation(values['operation'])
         for key in ('output_folder', 'gpu_device', 'naming_template'):
             if not isinstance(values[key], str) or '\x00' in values[key] or len(values[key]) > (256 if key == 'naming_template' else 32768):
                 raise ValueError(f'Invalid {key}')
-        for key in ('auto_number', 'remember_window'):
+        for key in ('auto_number', 'remember_window', 'expert', 'gpu_tests', 'goal_used'):
             if type(values[key]) is not bool:
                 raise ValueError(f'Invalid {key}')
         draft_output_name(values['naming_template'], Path('source.mkv'), operation, 1, '.mkv')

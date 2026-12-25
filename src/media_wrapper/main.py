@@ -2,12 +2,13 @@
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QLibraryInfo, QSettings, Qt, QTimer, QTranslator
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from media_wrapper.application.settings_service import SettingsService
 from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
+from media_wrapper.i18n import language, resolve_language, set_language
 from media_wrapper.infrastructure.app_paths import resolve_app_paths
 from media_wrapper.infrastructure.diagnostics import configure_logging
 from media_wrapper.infrastructure.history_repository import HistoryRepository
@@ -46,8 +47,14 @@ def main() -> int:
     guard = None
     try:
         guard = InstallationGuard()
-        window = MainWindow(diagnostic_status=diagnostics.status,
-                            settings_service=SettingsService(SettingsRepository(paths.settings_file), WorkbenchPreferences) if paths else None,
+        settings = SettingsService(SettingsRepository(paths.settings_file), WorkbenchPreferences) if paths else None
+        # Every text is created in the chosen language, so it must be known before the window.
+        set_language(resolve_language(settings.load().language if settings else 'system'))
+        translator = QTranslator(app)  # Qt's own dialogs and standard buttons
+        if translator.load(f'qtbase_{language()}', QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+            app.installTranslator(translator)
+        window = MainWindow(diagnostic_status=diagnostics.status, settings_service=settings,
+                            tools_dir=paths.data_dir / 'ffmpeg' if paths else None,
                             layout_settings=QSettings('MediaWrapper', 'Workspace'),
                             history_repository=HistoryRepository(paths.data_dir / 'history.json') if paths else None,
                             preset_repository=PresetRepository(paths.config_dir / 'presets.json') if paths else None,

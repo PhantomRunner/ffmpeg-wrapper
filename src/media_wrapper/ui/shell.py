@@ -2,6 +2,7 @@
 from PySide6.QtCore import QByteArray, QSettings, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from media_wrapper.domain.operations import MediaOperation
+from media_wrapper.i18n import t
 from media_wrapper.ui.widgets.controls import ActionButton
 
 
@@ -48,8 +50,9 @@ class WorkspaceToolbar(QFrame):
 class AppShell(QWidget):
     page_changed = Signal(str)
     ROUTES = ('workspace', 'queue', 'settings')
+    EXPERT = ('workspace', 'queue', 'results')
 
-    def __init__(self, workspace, queue, settings, parent=None, *, results=False):
+    def __init__(self, workspace, queue, settings, parent=None, *, results=False, home=None):
         super().__init__(parent)
         self.setObjectName('workspaceRoot')
         layout = QVBoxLayout(self)
@@ -63,23 +66,35 @@ class AppShell(QWidget):
         self.navigation = QButtonGroup(self)
         self.buttons = {}
         self.routes = ('workspace', 'queue', 'results', 'settings') if results else self.ROUTES
+        self.start = 'workspace'
+        if home is not None:
+            self.start, self.routes = 'home', ('home', *self.routes)
         self._page = 'workspace'
         for route in self.routes:
             if route == 'settings':
                 header.addStretch()
-            button = ActionButton(route.title())
+                self.expert = QCheckBox(t('Expert mode'))
+                self.expert.setToolTip(t('Show the detailed editor, the queue and the list of results'))
+                self.expert.setVisible(home is not None)
+                self.expert.setChecked(True)
+                self.expert.toggled.connect(self.set_expert)
+                header.addWidget(self.expert)
+                header.addSpacing(12)
+            button = ActionButton(t(route.title()))
             button.setCheckable(True)
-            button.setAccessibleName(f'Open {route.title()}')
+            button.setAccessibleName(t('Open {page}', page=t(route.title())))
             self.navigation.addButton(button)
             self.buttons[route] = button
             header.addWidget(button)
             button.clicked.connect(lambda _checked=False, route=route: self.set_page(route))
         layout.addLayout(header)
         self.stack = QStackedWidget()
-        for page in (workspace, queue, settings):
-            self.stack.addWidget(page)
+        self.widgets = {'home': home, 'workspace': workspace, 'queue': queue, 'results': queue, 'settings': settings}
+        for page in (home, workspace, queue, settings):
+            if page is not None:
+                self.stack.addWidget(page)
         layout.addWidget(self.stack, 1)
-        self.set_page('workspace')
+        self.set_page(self.start)
 
     @property
     def page(self):
@@ -87,11 +102,21 @@ class AppShell(QWidget):
 
     def set_page(self, route):
         if route not in self.routes:
-            route = 'workspace'
+            route = self.start
         self._page = route
-        self.stack.setCurrentIndex(self.ROUTES.index('queue' if route == 'results' else route))
+        if route in self.EXPERT:
+            self.expert.setChecked(True)
+        self.stack.setCurrentWidget(self.widgets[route])
         self.buttons[route].setChecked(True)
         self.page_changed.emit(route)
+
+    def set_expert(self, enabled):
+        self.expert.setChecked(enabled)
+        for route in self.EXPERT:
+            if route in self.buttons:
+                self.buttons[route].setVisible(enabled)
+        if not enabled and self._page in self.EXPERT:
+            self.set_page('home')
 
 
 class WorkspaceLayout:
