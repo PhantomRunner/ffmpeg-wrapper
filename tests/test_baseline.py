@@ -27,6 +27,9 @@ def test_explicit_binary_folder_and_no_path_fallback(tmp_path, monkeypatch, mode
     assert len(calls) == 2
     assert all(args[1:] == ['-version'] and options['timeout'] == 8
                and options.get('shell', False) is False for args, options in calls)
+    # The packaged application has no console, so Windows would open one for each check.
+    assert all(options['creationflags'] == getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+               and options['stdin'] == subprocess.DEVNULL for _, options in calls)
     result.ffprobe.unlink()
     with pytest.raises(FileNotFoundError):
         resolver.resolve(mode, folder)

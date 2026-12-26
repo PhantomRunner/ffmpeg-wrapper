@@ -46,8 +46,11 @@ def resolve(mode: str = "external", directory: str | Path | None = None) -> Bina
     versions: list[str] = []
     for binary in paths:
         try:
-            result = subprocess.run([str(binary), "-version"], capture_output=True,
-                                    text=True, timeout=8, check=True, env=external_environment())
+            # The packaged application has no console: without the flag Windows opens
+            # a terminal window for FFmpeg and may keep it waiting until the timeout.
+            result = subprocess.run([str(binary), "-version"], stdin=subprocess.DEVNULL, capture_output=True,
+                                    text=True, timeout=8, check=True, env=external_environment(),
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.SubprocessError) as exc:
             raise RuntimeError(f"Cannot run {binary}: {exc}") from exc
         versions.append(result.stdout.splitlines()[0] if result.stdout else "unknown")
