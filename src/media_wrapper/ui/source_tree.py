@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from media_wrapper.domain.inspection import InspectionStatus
+from media_wrapper.i18n import t, tn
 from media_wrapper.ui.source_table import SourceModel, duration_text, size_text
 
 _ROOT = QModelIndex()
@@ -75,7 +76,7 @@ class SourceTreeModel(QAbstractItemModel):
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
-            return self.HEADERS[section]
+            return t(self.HEADERS[section])
         return None
 
     def flags(self, index):
@@ -150,22 +151,23 @@ class SourceTreeModel(QAbstractItemModel):
             state = self._check_state(item.id, output)
             if role == Qt.ItemDataRole.CheckStateRole:
                 return state
-            return {Qt.CheckState.Unchecked: 'Excluded', Qt.CheckState.PartiallyChecked: 'Partially included',
-                    Qt.CheckState.Checked: 'Included'}[state]
+            return t({Qt.CheckState.Unchecked: 'Excluded', Qt.CheckState.PartiallyChecked: 'Partially included',
+                      Qt.CheckState.Checked: 'Included'}[state])
         if output:
             status = self.statuses.get(output.id, 'Draft') if item.inspected else self._source_status(item)
             option = output.options.get(output.operation)
             name = output.label
             if not name or name == f'Output {output.number}':
-                name = option.preset_name if option and option.preset_name else f'Output {output.number} · {output.operation.value.title()}'
-            values = ('', name, status)
-            detail = f'{item.path}\n{output.operation.value.title()} · {status}'
+                name = (t(option.preset_name) if option and option.preset_name else
+                        f"{t('Output {number}', number=output.number)} · {t(output.operation.value.title())}")
+            values = ('', name, self._shown(status))
+            detail = f'{item.path}\n{t(output.operation.value.title())} · {self._shown(status)}'
         else:
             status = self._source_status(item)
             media = item.media
             codecs = ', '.join(dict.fromkeys(stream.codec for stream in media.streams)) if media else ''
-            values = ('', item.path.name, status)
-            detail = '\n'.join(str(part) for part in (item.path, status, codecs,
+            values = ('', item.path.name, self._shown(status))
+            detail = '\n'.join(str(part) for part in (item.path, self._shown(status), codecs,
                                duration_text(media.duration) if media else '', size_text(media.size_bytes) if media else '') if part)
             if item.inspection and item.inspection.error:
                 detail += f'\n{item.inspection.error}'
@@ -187,6 +189,11 @@ class SourceTreeModel(QAbstractItemModel):
             return values[index.column()]
         return None
 
+    @staticmethod
+    def _shown(status):
+        state, separator, field = status.partition(': ')
+        return t(state) + separator + t(field)
+
     def _check_state(self, source_id, output):
         states = (output.included,) if output else tuple(o.included for o in self.draft.outputs_for(source_id))
         return (Qt.CheckState.Checked if all(states) and states else Qt.CheckState.PartiallyChecked if any(states)
@@ -195,7 +202,7 @@ class SourceTreeModel(QAbstractItemModel):
     def _source_status(self, item):
         if item.inspected:
             count = len(self.draft.outputs_for(item.id))
-            return f'{count} output' + ('s' if count != 1 else '')
+            return tn('{n} output', '{n} outputs', count)
         if item.inspection:
             return {InspectionStatus.PENDING: 'Waiting for probe', InspectionStatus.RUNNING: 'Probing',
                     InspectionStatus.COMPLETED: 'Inspected', InspectionStatus.FAILED: 'Unsupported / probe failed',
@@ -338,7 +345,7 @@ class SourceTree(QWidget):
             if query:
                 self.table.expandAll()
         self.empty.setVisible(self.proxy.rowCount() == 0)
-        self.empty.setText('No sources or outputs match your search.' if query else 'Add media files or drop a folder to begin.')
+        self.empty.setText(t('No sources or outputs match your search.') if query else t('Add media files or drop a folder to begin.'))
         self.table.setVisible(bool(self.proxy.rowCount()))
 
     def _restore(self):

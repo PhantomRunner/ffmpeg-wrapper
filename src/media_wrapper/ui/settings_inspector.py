@@ -33,9 +33,16 @@ from media_wrapper.domain.inspection import InspectionStatus
 from media_wrapper.domain.operation_policy import ENCODERS
 from media_wrapper.domain.operations import MediaOperation, PreservationPolicy
 from media_wrapper.domain.remux import Container
+from media_wrapper.i18n import t, tn
 from media_wrapper.ui.parameter_help import HELP
 from media_wrapper.ui.widgets.combo_box import ReadableComboBox
 from media_wrapper.ui.widgets.controls import ActionButton
+
+
+def output_label(output):
+    """A name given by the user, or the translated automatic one."""
+    automatic = f'Output {output.number}'
+    return t('Output {number}', number=output.number) if output.label in ('', automatic) else t(output.label)
 
 
 class InspectorLabel(QLabel):
@@ -50,6 +57,7 @@ class InspectorLabel(QLabel):
         self.set_content(text)
 
     def set_content(self, text, *, single_line=False):
+        text = t(text)
         if text == self._full_text and single_line == self._single_line:
             return
         self._full_text = text
@@ -100,8 +108,8 @@ class ParameterField(QWidget):
         self._actions.setContentsMargins(0, 0, 0, 0)
         self._actions.addWidget(control, 1)
         reset = ActionButton('↺')
-        reset.setAccessibleName(f'Reset {title}')
-        reset.setToolTip(f'Reset {title} in the declared edit scope')
+        reset.setAccessibleName(t('Reset “{title}”', title=t(title)))
+        reset.setToolTip(t('Reset “{title}” for the files being edited', title=t(title)))
         reset.setFixedWidth(30)
         reset.clicked.connect(self.reset_requested)
         self.add_action(reset)
@@ -332,7 +340,7 @@ class SettingsInspector(QWidget):
             for action, label, _ in self._advanced_actions:
                 action.setMinimumWidth(112)
                 if not action.toolTip():
-                    action.setToolTip(label)
+                    action.setToolTip(t(label))
         self.groups['advanced'][1].addWidget(self.profile_import)
         self.groups['advanced'][1].addWidget(self.profile_export)
         for name in ('preset', 'hardware_mode', 'gpu_encoder'):
@@ -381,7 +389,7 @@ class SettingsInspector(QWidget):
                 for field in self.findChildren(ParameterField):
                     field.set_compact(compact)
                 for action, full_label, compact_label in self._advanced_actions:
-                    action.setText(compact_label if compact else full_label)
+                    action.setText(t(compact_label if compact else full_label))
                 self._limit_row.setDirection(QBoxLayout.Direction.TopToBottom if compact
                                              else QBoxLayout.Direction.LeftToRight)
             available = width - 2 * gutter
@@ -489,13 +497,13 @@ class SettingsInspector(QWidget):
         category = self.intent.currentData()
         with QSignalBlocker(self.preset):
             self.preset.clear()
-            self.preset.addItem(self._preset_label, '')
+            self.preset.addItem(t(self._preset_label), '')
             ordered = sorted(self._named_presets.items(), key=lambda item: (not item[1].favorite, item[0].casefold()))
             for name, entry in ordered:
                 if category and entry.category != category:
                     continue
-                self.preset.addItem(('★ ' if entry.favorite else '') + name, 'named:' + name)
-                self.preset.setItemData(self.preset.count() - 1, entry.description, Qt.ItemDataRole.ToolTipRole)
+                self.preset.addItem(('★ ' if entry.favorite else '') + t(name), 'named:' + name)
+                self.preset.setItemData(self.preset.count() - 1, t(entry.description), Qt.ItemDataRole.ToolTipRole)
 
     def _add_size_limit(self):
         self.limit_value = QLineEdit()
@@ -542,7 +550,7 @@ class SettingsInspector(QWidget):
             if not limit and legacy not in (None, MIXED):
                 limit = (str(Decimal(legacy) / Decimal(1048576)), 'MiB')
             self.limit_value.setText(limit[0] if isinstance(limit, tuple) else '')
-            self.limit_value.setPlaceholderText('Mixed — enter a new limit' if limit is MIXED else 'e.g. 250')
+            self.limit_value.setPlaceholderText(t('Mixed — enter a new limit') if limit is MIXED else t('e.g. 250'))
             self.limit_unit.setCurrentIndex(self.limit_unit.findData(limit[1]) if isinstance(limit, tuple) else 0)
         self.size_limit.setVisible(show)
 
@@ -575,7 +583,7 @@ class SettingsInspector(QWidget):
             self.preset_requested.emit(self.preset.currentData())
 
     def _browse(self):
-        folder = QFileDialog.getExistingDirectory(self, 'Choose output folder')
+        folder = QFileDialog.getExistingDirectory(self, t('Choose output folder'))
         if folder:
             self._emit('folder', folder)
 
@@ -586,11 +594,11 @@ class SettingsInspector(QWidget):
             item = draft.items.get(active.source_id) if active else (
                 draft.items.get(draft.selected[0]) if len(draft.selected) == 1 else None)
             targets = draft.editable_outputs() if draft.multiple_outputs else draft.editable()
-            self.heading.set_content(f'{item.path.name} / {active.label}' if active else draft.operation.value.title() + ' settings',
+            self.heading.set_content(f'{item.path.name} / {output_label(active)}' if active else t(draft.operation.value.title() + ' settings'),
                                      single_line=True)
             self.scope.clear()
             if draft.multiple_outputs:
-                self.scope.addItem('Edit: Focused output', EditScope.ACTIVE.value)
+                self.scope.addItem(t('Edit: Focused output'), EditScope.ACTIVE.value)
                 selected = len(draft.selected_outputs)
                 included = sum(output.included for output in draft.outputs.values())
                 noun = 'outputs'
@@ -598,21 +606,21 @@ class SettingsInspector(QWidget):
                 selected = len(draft.selected)
                 included = sum(item.included for item in draft.items.values())
                 noun = 'files'
-            self.scope.addItem(f'Edit: Selected {noun} ({selected})', EditScope.SELECTED.value)
-            self.scope.addItem(f'Edit: Included {noun} ({included})', EditScope.INCLUDED.value)
+            self.scope.addItem(t(f'Edit: Selected {noun} ({{count}})', count=selected), EditScope.SELECTED.value)
+            self.scope.addItem(t(f'Edit: Included {noun} ({{count}})', count=included), EditScope.INCLUDED.value)
             self.scope.setCurrentIndex(self.scope.findData(draft.scope.value))
             waiting = any(not source.inspection or source.inspection.status in (InspectionStatus.PENDING, InspectionStatus.RUNNING)
                           for source in draft.targets())
             count = len(targets)
-            count_text = noun.rstrip('s') if count == 1 else noun
             self.scope_note.set_content('Wait for probing in this scope, or choose a different scope.' if waiting else
-                                    f'{count} {count_text} editable · Changes apply to this scope')
+                                    tn(f'{{n}} {noun[:-1]} editable · Changes apply to this scope',
+                                       f'{{n}} {noun} editable · Changes apply to this scope', count))
             self.config.setEnabled(bool(targets) and not waiting)
             self.groups['output'][0].setEnabled(bool(targets) and not waiting)
             self.preset.setEnabled(bool(targets) and not waiting)
             configurations = tuple((draft.items[output.source_id], output, output.operation) for output in targets) if draft.multiple_outputs else (
                 tuple((source, source, draft.operation) for source in targets))
-            names = [config.options[op].preset_name + (' (modified)' if config.options[op].preset_modified else '')
+            names = [t(config.options[op].preset_name) + (t(' (modified)') if config.options[op].preset_modified else '')
                      for _, config, op in configurations]
             self._preset_label = 'Mixed' if names and len(set(names)) > 1 else names[0] if names and names[0] else 'Custom'
             operations = {op for _, _, op in configurations}
@@ -628,9 +636,9 @@ class SettingsInspector(QWidget):
                         old_category = entry.category
                 with QSignalBlocker(self.intent):
                     self.intent.clear()
-                    self.intent.addItem('All goals', '')
+                    self.intent.addItem(t('All goals'), '')
                     for category in dict.fromkeys(entry.category for entry in named_presets.values()):
-                        self.intent.addItem(category, category)
+                        self.intent.addItem(t(category), category)
                     self.intent.setCurrentIndex(max(0, self.intent.findData(old_category)))
                 self._render_preset_choices()
                 with QSignalBlocker(self.operation):
@@ -638,7 +646,7 @@ class SettingsInspector(QWidget):
                     if old_mixed >= 0:
                         self.operation.removeItem(old_mixed)
                     if len(operations) > 1:
-                        self.operation.addItem('Mixed', MIXED)
+                        self.operation.addItem(t('Mixed'), MIXED)
                     value = MIXED if len(operations) > 1 else draft.operation.value
                     self.operation.setCurrentIndex(self.operation.findData(value))
                 self._render_quick_summary(item, active)
@@ -652,7 +660,7 @@ class SettingsInspector(QWidget):
                     self.preset.addItem(name, 'named:' + name)
             gpu = self.fields['gpu_encoder'].control
             gpu.clear()
-            gpu.addItem('Auto', 'auto')
+            gpu.addItem(t('Auto'), 'auto')
             for name in sorted(capabilities.working() if capabilities else ()):
                 gpu.addItem(name, name)
             has_video, has_audio = (
@@ -690,10 +698,10 @@ class SettingsInspector(QWidget):
                             control.removeItem(control.findData(MIXED))
                         index = control.findData(value)
                         if value is MIXED:
-                            control.addItem('Mixed', MIXED)
+                            control.addItem(t('Mixed'), MIXED)
                             index = control.count() - 1
                         elif index < 0 and value is not None:
-                            control.addItem(f'{value} (unavailable)', value)
+                            control.addItem(t('{name} (unavailable)', name=value), value)
                             index = control.count() - 1
                         control.setCurrentIndex(max(0, index))
                     elif isinstance(control, QSpinBox):
@@ -702,7 +710,7 @@ class SettingsInspector(QWidget):
                         control.setValue(control.minimum() if value is MIXED else int(value / multiplier) if value is not None else default)
                     else:
                         control.setText('' if value is None or value is MIXED else ','.join(map(str, value)) if isinstance(value, tuple) else str(value))
-                        control.setPlaceholderText('Mixed — enter a value to apply' if value is MIXED
+                        control.setPlaceholderText(t('Mixed — enter a value to apply') if value is MIXED
                                                    else control.property('defaultPlaceholder') or '')
                 visible = True
                 if name in ('video_encoder', 'mode', 'crf', 'video_bitrate', 'target_size_bytes', 'preset', 'hardware_mode', 'gpu_encoder'):
@@ -772,7 +780,7 @@ class SettingsInspector(QWidget):
                     for stream in source.media.streams if stream.index in actions)
         audio_labels = [stream.title for stream in source.media.streams
                         if stream.kind == 'audio' and actions.get(stream.index, 'omit') != 'omit' and stream.title]
-        tracks = f'{video} video · {audio} audio'
+        tracks = t('{video} video · {audio} audio', video=video, audio=audio)
         if audio_labels:
             tracks += ' (' + ', '.join(audio_labels) + ')'
         for stream in source.media.streams:
@@ -781,7 +789,7 @@ class SettingsInspector(QWidget):
                 continue
             control = self.fields[f'{stream.kind}_encoder'].control
             choice = control.findData(action)
-            label = f'Copy {stream.codec}' if action == 'copy' else control.itemText(choice) if choice >= 0 else action
+            label = t('Copy {codec}', codec=stream.codec) if action == 'copy' else control.itemText(choice) if choice >= 0 else action
             if action == 'dnxhd' and options.request.codec_profile:
                 label = options.request.codec_profile.upper().replace('_', ' ')
             codecs.append(label)
@@ -794,7 +802,7 @@ class SettingsInspector(QWidget):
                request.stream_profiles if request and self.progressive else (), operation,
                capabilities.build.identity if capabilities else None)
         self.tracks.setVisible(item is not None)
-        self.stream_note.set_content(f'Stream mapping for this output of {item.path.name}.' if item else
+        self.stream_note.set_content(t('Stream mapping for this output of {name}.', name=item.path.name) if item else
                                 'Select one inspected row to map its streams. Indices are per file.')
         if key == self.stream_key:
             return
@@ -803,27 +811,27 @@ class SettingsInspector(QWidget):
         self.tracks.setRowCount(len(item.media.streams) if item else 0)
         for row, stream in enumerate(item.media.streams if item else ()):
             role = item.media.stream_role(stream)
-            label = f'{stream.title} ({role})' if stream.title and role != stream.kind else stream.title or role
+            label = f'{stream.title} ({t(role)})' if stream.title and role != stream.kind else stream.title or t(role)
             cell = QTableWidgetItem(f'{stream.index}: {label} / {stream.codec} / {stream.language or "und"}')
             cell.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
             self.tracks.setItem(row, 0, cell)
             combo = ReadableComboBox()
-            combo.addItem('Exclude' if self.progressive else 'Omit', 'omit')
+            combo.addItem(t('Exclude' if self.progressive else 'Omit'), 'omit')
             if stream.index is not None:
-                combo.addItem('Copy', 'copy')
+                combo.addItem(t('Copy'), 'copy')
                 if operation != MediaOperation.REMUX and not stream.is_artwork:
                     for encoder, (kind, _) in ENCODERS.items():
                         if kind == stream.kind and encoder not in GPU_ENCODERS and (not capabilities or encoder in capabilities.build.encoders):
-                            combo.addItem(f'Convert to {encoder}' if self.progressive else encoder, encoder)
+                            combo.addItem(t('Convert to {encoder}', encoder=encoder) if self.progressive else encoder, encoder)
             value = dict(request.tracks).get(stream.index, 'omit')
             if combo.findData(value) < 0:
-                combo.addItem(value + ' (unavailable)', value)
+                combo.addItem(t('{name} (unavailable)', name=value), value)
             combo.setCurrentIndex(combo.findData(value))
             self.tracks.setCellWidget(row, 1, combo)
             combo.currentIndexChanged.connect(self._streams_edited)
             if self.progressive:
-                button = ActionButton('Options…')
-                button.setAccessibleName(f'Settings for stream {stream.index}')
+                button = ActionButton(t('Options…'))
+                button.setAccessibleName(t('Settings for stream {index}', index=stream.index))
                 button.setEnabled(value not in ('omit', 'copy') and stream.kind in ('video', 'audio'))
                 button.clicked.connect(lambda _checked=False, stream=stream: self._edit_stream(stream))
                 self.tracks.setCellWidget(row, 2, button)
@@ -863,7 +871,7 @@ class SettingsInspector(QWidget):
                       ('color_transfer', 'Color transfer', str), ('color_primaries', 'Color primaries', str),
                       ('color_range', 'Color range', str))
         dialog = QDialog(self)
-        dialog.setWindowTitle(f'Options · {stream.title or stream.kind} ({stream.index})')
+        dialog.setWindowTitle(t('Options · {name} ({index})', name=stream.title or t(stream.kind), index=stream.index))
         form = QFormLayout(dialog)
         inputs = {}
         for name, label, parser in fields:
@@ -889,7 +897,7 @@ class SettingsInspector(QWidget):
                     if parser is int and value is not None and value <= 0:
                         raise ValueError
                 except ValueError:
-                    error.setText(f'{label} must be a positive whole number.')
+                    error.setText(t('{label}: enter a positive whole number.', label=t(label)))
                     inputs[name].setFocus()
                     return
                 values[name] = value

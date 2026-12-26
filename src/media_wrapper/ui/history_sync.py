@@ -2,6 +2,7 @@
 from PySide6.QtCore import QObject
 
 from media_wrapper.domain.history_document import record_payload
+from media_wrapper.i18n import t
 
 
 class HistorySync(QObject):
@@ -29,7 +30,7 @@ class HistorySync(QObject):
 
     def _failed(self, error):
         self.disabled = True
-        self.controller.notice.emit('History could not be saved/loaded; its original file is preserved. ' + error)
+        self.controller.notice.emit(t('History could not be saved/loaded; its original file is preserved. ') + error)
 
     def observe(self):
         if self.disabled or self.controller.queue.persistent:
@@ -46,7 +47,7 @@ class HistorySync(QObject):
             callback(ids)
             return
         if self.disabled:
-            self.controller.notice.emit('History storage is unavailable. Its existing records are preserved; repair it and restart before clearing.')
+            self.controller.notice.emit(t('History storage is unavailable. Its existing records are preserved; repair it and restart before clearing.'))
             return
         self.removals.append((tuple(ids), callback))
         self._drain()

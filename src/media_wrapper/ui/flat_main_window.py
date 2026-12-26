@@ -33,11 +33,12 @@ from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskStatus
 from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
-from media_wrapper.i18n import language, resolve_language, t
+from media_wrapper.i18n import language, resolve_language, t, tn
 from media_wrapper.infrastructure.ffmpeg.installer import linux_command, package_for_platform
 from media_wrapper.ui.draft_controller import DraftController
 from media_wrapper.ui.home_page import HomePage
 from media_wrapper.ui.home_session import HomeSession
+from media_wrapper.ui.localize import localize
 from media_wrapper.ui.queue_page import TERMINAL, QueuePage
 from media_wrapper.ui.run_monitor import RunMonitor
 from media_wrapper.ui.settings_inspector import SettingsInspector
@@ -260,6 +261,7 @@ class MainWindow(QMainWindow):
             if isinstance(geometry, QByteArray):
                 self.restoreGeometry(geometry)
         self.shell.set_page(route)
+        localize(self)
         self.render()
         if queue_storage and self.controller.queue.persistence_error:
             queue_error = self.controller.queue.persistence_error
@@ -319,46 +321,49 @@ class MainWindow(QMainWindow):
             if valid:
                 ready = len(result.ready)
                 warnings = sum(bool(i.validation.warnings) for i in result.ready)
-                self.validation_summary.setText(f'{ready} ready · {warnings} warnings · {len(result.items) - ready} errors')
+                self.validation_summary.setText(t('{ready} ready · {warnings} warnings · {errors} errors', ready=ready,
+                                                  warnings=warnings, errors=len(result.items) - ready))
             else:
-                details = [f'{len(included)} outputs included']
+                details = [t('Outputs included: {count}', count=len(included))]
                 if probing or waiting or failed:
-                    details.extend(f'{count} {name}' for count, name in
-                                   ((probing, 'probing'), (waiting, 'waiting'), (failed, 'failed probe')) if count)
+                    details.extend(t(name, count=count) for count, name in
+                                   ((probing, '{count} probing'), (waiting, '{count} waiting'), (failed, '{count} failed probe')) if count)
                 self.validation_summary.setText(' · '.join(details))
             preparing = 'prepare' in controller.calls
             self.validate.setText('Cancel validation' if preparing else 'Validate')
             for button in (self.command, self.validate, self.enqueue, self.start):
                 if button is self.validate and preparing:
                     button.setEnabled(not controller.validation_cancel.is_set())
-                    button.setToolTip('Stop validation without adding jobs.')
+                    button.setToolTip(t('Stop validation without adding jobs.'))
                     continue
                 button.setEnabled(bool(included) and bool(self.binaries) and not preparing)
-                button.setToolTip('Include files and detect FFmpeg first.' if not included or not self.binaries else
-                                  'Validating…' if preparing else 'Validate current settings and resolve destinations.')
+                button.setToolTip(t('Include files and detect FFmpeg first.' if not included or not self.binaries else
+                                    'Validating…' if preparing else 'Validate current settings and resolve destinations.'))
             self.review.setEnabled(valid and not preparing)
             self.toolbar.remove.setEnabled(bool(self.sources.row_ids()))
             self.add_version.setEnabled(bool(self.sources.current_source_id()))
             self.source_details.setEnabled(bool(self.sources.current_source_id() or self.draft.inspector_source_id))
             self.ffmpeg_setup.setVisible(not self.binaries and 'binaries' not in controller.calls)
             self.cancel_probe.setVisible('probe' in controller.calls or 'import' in controller.calls)
-            self.import_status.setText(f'{len(self.draft.items)} input file(s)' + (' · Probing…' if 'probe' in controller.calls else ''))
+            self.import_status.setText(tn('{n} input file', '{n} input files', len(self.draft.items)) +
+                                       (t(' · Probing…') if 'probe' in controller.calls else ''))
             self.queue_page.render(controller.queue, controller.busy)
             self.render_home()
-            self.settings_view.status.setText(controller.status)
+            self.settings_view.status.setText(t(controller.status))
             self.settings_view.scan_button.setEnabled(bool(self.binaries) and 'capabilities' not in controller.calls)
             self.settings_view.cancel_scan.setEnabled('capabilities' in controller.calls)
             report = controller.capabilities
             if id(report) != self._capability_key:
                 self._capability_key = id(report)
-                text = 'Scan the selected build. Listed encoders are not assumed runtime usable.'
+                text = t('Scan the selected build. Listed encoders are not assumed runtime usable.')
                 if report:
                     text = report.build.version + '\n' + report.build.configuration
-                    text += '\n\nGPU encoders:\n' + '\n'.join(f'{c.name}: {c.status.value} — {c.detail}' for c in report.gpu)
-                    text += '\n\nBuild encoders: ' + ', '.join(sorted(report.build.encoders))
+                    text += f"\n\n{t('GPU encoders')}:\n" + '\n'.join(f'{c.name}: {t(c.status.value)}' + (f' — {c.detail}' if c.detail else '')
+                                                                         for c in report.gpu)
+                    text += f"\n\n{t('Build encoders')}: " + ', '.join(sorted(report.build.encoders))
                 self.settings_view.capabilities.setPlainText(text)
-            self.status_label.setText(('FFmpeg detected' if self.binaries else 'FFmpeg unavailable') +
-                                      (' · Queue running' if controller.queue.running else ''))
+            self.status_label.setText(t('FFmpeg detected' if self.binaries else 'FFmpeg unavailable') +
+                                      (t(' · Queue running') if controller.queue.running else ''))
         finally:
             self._rendering = False
 
@@ -389,14 +394,16 @@ class MainWindow(QMainWindow):
                 str(destination) if destination else 'Review output issues before processing.',
                 single_line=destination is not None,
             )
-            self.inspector.size_note.setText(draft_size_note(item.media, options))
+            self.inspector.size_note.setText(t(draft_size_note(item.media, options)))
         except ValueError as error:
             self.inspector.output_preview.set_content(str(error))
             self.inspector.size_note.clear()
 
     def show_notice(self, text):
+        preserved = 'preserv' in text.lower() and any(word in text.lower() for word in ('history', 'preset', 'settings'))
+        text = t(text)
         self.messages = (self.messages + [text])[-100:]
-        if 'preserv' in text.lower() and any(word in text.lower() for word in ('history', 'preset', 'settings')):
+        if preserved or t('is preserved') in text:
             self.settings_warning.setText(text)
             self.settings_warning.show()
         self.statusBar().showMessage(text)
@@ -488,8 +495,8 @@ class MainWindow(QMainWindow):
         from media_wrapper.ui.inspection_presenter import format_inspection
         self.draft.inspector_source_id = item.id
         details = format_inspection(item.media) if item.inspected else (
-            item.inspection.error or item.inspection.status.value if item.inspection else 'Waiting for media inspection.')
-        dialog = self.show_text(f'Inspect source · {item.path.name}', details)
+            item.inspection.error or item.inspection.status.value if item.inspection else t('Waiting for media inspection.'))
+        dialog = self.show_text(t('Inspect source') + f' · {item.path.name}', details)
         export = ActionButton('Export text…')
         export.clicked.connect(lambda: self.export_inspection(item.path.stem, details))
         dialog.layout().addWidget(export)
@@ -502,7 +509,7 @@ class MainWindow(QMainWindow):
                 with Path(name).open('x', encoding='utf-8') as stream:
                     stream.write(details + '\n')
                 return name
-            self.controller.service('inspection export', save, lambda path: self.show_notice(f'Saved inspection: {path}'))
+            self.controller.service('inspection export', save, lambda path: self.show_notice(t('Saved: {path}', path=path)))
 
     def set_operation(self, operation):
         self.draft.set_operation(operation)
@@ -553,7 +560,7 @@ class MainWindow(QMainWindow):
             commands = [{'source': str(i.source.path), 'output': str(i.validation.destination),
                          'commands': i.validation.commands, 'error': i.validation.error} for i in result.items]
             self.show_text('FFmpeg command inspector',
-                           'Read-only generated arguments. Execution revalidates and creates fresh temporary/pass-log paths.\n\n' +
+                           t('Read-only generated arguments. Execution revalidates and creates fresh temporary/pass-log paths.') + '\n\n' +
                            json.dumps(commands, ensure_ascii=False, indent=2))
         else:
             self.show_issues()
@@ -588,28 +595,30 @@ class MainWindow(QMainWindow):
         if not result:
             self.controller.prepare('validate')
             return
-        text = 'Validation is stale. Validate again.\n\n' if result.snapshot.revision != self.draft.revision else ''
+        text = t('Validation is stale. Validate again.') + '\n\n' if result.snapshot.revision != self.draft.revision else ''
         for item in result.items:
             validation = item.validation
-            text += (f'{item.source.path}\n{validation.field + ": " + validation.error if validation.error else "Ready"}\n'
-                     f'Output: {validation.destination}\n{validation.advice}\n' + '\n'.join(validation.warnings) + '\n\n')
+            verdict = f'{t(validation.field)}: {t(validation.error)}' if validation.error else t('Ready')
+            text += (f'{item.source.path}\n{verdict}\n{t("Output")}: {validation.destination}\n{t(validation.advice)}\n' +
+                     '\n'.join(t(warning) for warning in validation.warnings) + '\n\n')
         dialog = self.show_text('Validation issues', text)
         issues = [item for item in result.items if item.validation.error or item.validation.warnings]
         if issues:
             row = QHBoxLayout()
             picker = ReadableComboBox()
-            picker.setAccessibleName('Choose issue to locate')
+            picker.setAccessibleName(t('Choose issue to locate'))
             for item in issues:
-                picker.addItem(f'{item.source.path.name}: {item.validation.field or "warning"}', item.source.id)
-            go = ActionButton('Go to field')
+                picker.addItem(f'{item.source.path.name}: {t(item.validation.field or "warning")}', item.source.id)
+            go = ActionButton(t('Go to field'))
             go.clicked.connect(lambda: self.locate_issue(next(i for i in issues if i.source.id == picker.currentData()), dialog))
             row.addWidget(picker, 1)
             row.addWidget(go)
             dialog.layout().addLayout(row)
         if action in ('enqueue', 'start') and result.ready:
             ready = len(result.ready)
-            label = f'Start {ready} ready output(s)' if action == 'start' else f'Queue {ready} ready output(s)'
-            confirm = ActionButton(label, primary=True)
+            confirm = ActionButton('Start' if action == 'start' else 'Add to queue', primary=True)
+            confirm.setText(t('Start the ready ones ({count})', count=ready) if action == 'start' else
+                            t('Queue the ready ones ({count})', count=ready))
             def proceed():
                 self.start_prepared(result, action)
                 dialog.close()
@@ -646,16 +655,16 @@ class MainWindow(QMainWindow):
             return
         item = self.draft.items[ids[0]]
         menu = QMenu(self)
-        menu.addAction('Inspect source', lambda: self.inspect_source(item.id))
-        menu.addAction('Copy source path', lambda: QApplication.clipboard().setText(str(item.path)))
-        menu.addAction('Open containing folder', lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(item.path.parent))))
-        menu.addAction('Probe selected sources again', lambda: self.reinspect(ids))
+        menu.addAction(t('Inspect source'), lambda: self.inspect_source(item.id))
+        menu.addAction(t('Copy source path'), lambda: QApplication.clipboard().setText(str(item.path)))
+        menu.addAction(t('Open containing folder'), lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(item.path.parent))))
+        menu.addAction(t('Probe selected sources again'), lambda: self.reinspect(ids))
         menu.addSeparator()
-        menu.addAction('Add an output', self.add_output)
+        menu.addAction(t('Add an output'), self.add_output)
         if output_id := index.data(SourceTreeModel.OUTPUT_ROLE):
-            menu.addAction('Rename output…', lambda: self.rename_output(output_id))
-        menu.addAction('Reset selected overrides', lambda: self.reset_selected(self.sources.selected_output_ids()))
-        menu.addAction('Remove from workspace', self.remove_selected)
+            menu.addAction(t('Rename output…'), lambda: self.rename_output(output_id))
+        menu.addAction(t('Reset selected overrides'), lambda: self.reset_selected(self.sources.selected_output_ids()))
+        menu.addAction(t('Remove from workspace'), self.remove_selected)
         menu.exec(table.viewport().mapToGlobal(point))
 
     def reinspect(self, ids):
@@ -775,7 +784,7 @@ class MainWindow(QMainWindow):
         self.motion_picker.currentIndexChanged.connect(lambda _index: set_motion(self.motion_picker.currentData()))
         layout.addWidget(FieldRow('Animation', self.motion_picker))
         messages = ActionButton('View application messages')
-        messages.clicked.connect(lambda: self.show_text('Application messages', '\n\n'.join(self.messages) or 'No application messages.'))
+        messages.clicked.connect(lambda: self.show_text('Application messages', '\n\n'.join(self.messages) or t('No application messages.')))
         layout.addWidget(messages)
         self.default_folder.editingFinished.connect(self.defaults_changed)
         self.default_template.editingFinished.connect(self.defaults_changed)
@@ -887,7 +896,7 @@ class MainWindow(QMainWindow):
         if name:
             snapshot = diagnostic_snapshot(self.controller.queue.records, self.settings_view.private_diagnostics.isChecked())
             self.controller.service('diagnostics', lambda: export_diagnostics(Path(name), snapshot),
-                                    lambda path: self.show_notice(f'Saved diagnostics: {path}'))
+                                    lambda path: self.show_notice(t('Saved: {path}', path=path)))
 
     def queue_action(self, action):
         from media_wrapper.ui.queue_actions import handle_queue_action
@@ -911,7 +920,7 @@ class MainWindow(QMainWindow):
         elif action in ('reuse', 'duplicate') and selected:
             for record in selected:
                 try:
-                    output = self.draft.reuse_plan(record.plan, label='Retry' if action == 'reuse' else 'Copy',
+                    output = self.draft.reuse_plan(record.plan, label=t('Retry') if action == 'reuse' else t('Copy of a result'),
                                                    fingerprint=record.source_fingerprint)
                 except (ValueError, OSError) as error:
                     self.show_notice(str(error))
@@ -927,7 +936,7 @@ class MainWindow(QMainWindow):
             ids = tuple(r.id for r in (filtered if action == 'clear' else queue.records)
                         if r.status == TaskStatus.COMPLETED or action == 'history' and r.status in TERMINAL)
             if ids and QMessageBox.question(self, 'Clear app history',
-                                           f'Remove {len(ids)} finished records? Source, output and partial files are preserved.',
+                                           t('Remove finished records from the list ({count})? Source, output and partial files are preserved.', count=len(ids)),
                                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
                 self.clear_history(ids)
@@ -982,7 +991,7 @@ class MainWindow(QMainWindow):
                     return
                 plans, fingerprints = result
                 if queue.add_many(plans, binaries, fingerprints=fingerprints):
-                    self.show_notice(f'Loaded {len(plans)} job(s).')
+                    self.show_notice(t('Jobs loaded: {count}.', count=len(plans)))
                 else:
                     self.show_notice(queue.persistence_error or 'Could not load queue.')
 
@@ -993,7 +1002,7 @@ class MainWindow(QMainWindow):
             plans = tuple(r.plan for r in jobs)
             fingerprints = tuple(r.source_fingerprint for r in jobs)
             self.controller.service('queue document', lambda: save_queue(Path(name), plans, fingerprints=fingerprints),
-                                    lambda path: self.show_notice(f'Saved {len(plans)} job(s): {path}'))
+                                    lambda path: self.show_notice(t('Jobs saved ({count}): {path}', count=len(plans), path=path)))
 
     def apply_preset(self, name):
         from media_wrapper.domain.named_presets import apply_named_preset
@@ -1032,7 +1041,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(QLabel('A separate file will be created for each checked track.'))
         picks = []
         for track in tracks:
-            parts = (str(track.index), track.title or 'Audio', track.codec, track.language)
+            parts = (str(track.index), track.title or t('Audio'), track.codec, track.language)
             box = QCheckBox(' · '.join(part for part in parts if part))
             layout.addWidget(box)
             picks.append((track.index, box))
@@ -1086,7 +1095,7 @@ class MainWindow(QMainWindow):
         else:
             _, media, request = snapshots[0]
             self.controller.service('profile', lambda: export_profile(Path(name), request, media, binaries, report),
-                                    lambda path: self.show_notice(f'Saved profile: {path}'))
+                                    lambda path: self.show_notice(t('Saved: {path}', path=path)))
 
     def save_preset(self, plan=None):
         from media_wrapper.domain.named_presets import capture_preset
@@ -1108,7 +1117,7 @@ class MainWindow(QMainWindow):
             return
         by_name = self.available_presets()
         overwrite = preset.name in by_name
-        if overwrite and QMessageBox.question(self, 'Replace named preset', f'Replace "{preset.name}"?',
+        if overwrite and QMessageBox.question(self, 'Replace named preset', t('Replace “{name}”?', name=preset.name),
                                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
@@ -1140,7 +1149,7 @@ class MainWindow(QMainWindow):
 
     def presets_failed(self, error):
         self.presets_writable = False
-        self.show_notice('Named presets are unavailable; the original document is preserved. ' + error)
+        self.show_notice(t('Named presets are unavailable; the original document is preserved. ') + error)
 
     def _toggle_inspector(self, visible):
         self._narrow_inspector = visible

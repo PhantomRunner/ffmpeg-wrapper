@@ -9,7 +9,8 @@ from PySide6.QtWidgets import (
 )
 
 from media_wrapper.domain.tasks import TaskStatus
-from media_wrapper.ui.theme.tokens import COLORS
+from media_wrapper.i18n import t
+from media_wrapper.ui.theme import theme_colors
 
 
 class TaskModel(QAbstractTableModel):
@@ -30,7 +31,7 @@ class TaskModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
-            return self.HEADERS[section]
+            return t(self.HEADERS[section])
         return None
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
@@ -43,18 +44,18 @@ class TaskModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.UserRole:
             return progress.percent if index.column() == 3 else record.id
         if role == Qt.ItemDataRole.AccessibleDescriptionRole and index.column() == 2:
-            return 'Activate to view the error message' if record.status == TaskStatus.FAILED else record.status.value
+            return t('Activate to view the error message') if record.status == TaskStatus.FAILED else t(record.status.value)
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole, Qt.ItemDataRole.ToolTipRole):
             codecs = ', '.join(s.profile.encoder for s in record.plan.streams)
-            values = (f'{record.plan.media.path.name} · {record.plan.operation.value} · {codecs}',
-                      str(record.plan.output.path), record.status.value,
-                      f'{progress.percent:.1f}%' if progress.percent is not None else 'Unknown',
-                      (f'{progress.speed:.2f}×' if progress.speed is not None else 'Speed unknown') + ' / ' +
-                      (f'{progress.eta:.0f} s' if progress.eta is not None else 'ETA unknown'))
+            values = (f'{record.plan.media.path.name} · {t(record.plan.operation.value.title()).lower()} · {codecs}',
+                      str(record.plan.output.path), t(record.status.value),
+                      f'{progress.percent:.1f}%' if progress.percent is not None else t('Unknown'),
+                      (f'{progress.speed:.2f}×' if progress.speed is not None else t('Speed unknown')) + ' / ' +
+                      (f'{progress.eta:.0f} s' if progress.eta is not None else t('ETA unknown')))
             if role == Qt.ItemDataRole.ToolTipRole and index.column() == 0:
                 return str(record.plan.media.path) + '\n' + values[0]
             if role == Qt.ItemDataRole.ToolTipRole and index.column() == 2 and record.status == TaskStatus.FAILED:
-                return 'Failed — click to view the error'
+                return t('Failed — click to view the error')
             return values[index.column()]
         return None
 
@@ -77,6 +78,10 @@ class TaskModel(QAbstractTableModel):
                 self.dataChanged.emit(self.index(changed[0], 0), self.index(changed[-1], len(self.HEADERS) - 1))
 
 
+def _colors(widget):
+    return theme_colors(widget.window().property('themeResolved') if widget else 'dark')
+
+
 class TaskStatusDelegate(QStyledItemDelegate):
     """Per-task result indicators, independent of row selection and progress text."""
 
@@ -91,9 +96,10 @@ class TaskStatusDelegate(QStyledItemDelegate):
         style = styled.widget.style() if styled.widget else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, styled, painter, styled.widget)
         status = index.data(TaskModel.STATUS_ROLE)
-        color = COLORS['success'] if status == TaskStatus.COMPLETED else (
-            COLORS['error'] if status == TaskStatus.FAILED else
-            COLORS['accent'] if status in (TaskStatus.PREPARING, TaskStatus.RUNNING) else COLORS['secondary'])
+        colors = _colors(styled.widget)
+        color = colors['success'] if status == TaskStatus.COMPLETED else (
+            colors['error'] if status == TaskStatus.FAILED else
+            colors['accent'] if status in (TaskStatus.PREPARING, TaskStatus.RUNNING) else colors['secondary'])
         circle = self.indicator_rect(option.rect)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -102,9 +108,9 @@ class TaskStatusDelegate(QStyledItemDelegate):
                          else Qt.BrushStyle.NoBrush)
         painter.drawEllipse(circle)
         if status == TaskStatus.FAILED:
-            painter.setPen(QColor(COLORS['background']))
+            painter.setPen(QColor(colors['background']))
             painter.drawText(circle, Qt.AlignmentFlag.AlignCenter, '!')
-        painter.setPen(QColor(COLORS['text']))
+        painter.setPen(QColor(colors['text']))
         painter.setFont(option.font)
         painter.drawText(option.rect.adjusted(34, 0, -6, 0), Qt.AlignmentFlag.AlignVCenter, text)
         painter.restore()
@@ -115,9 +121,10 @@ class ProgressDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index) -> None:
         super().paint(painter, option, index)
         rect = option.rect.adjusted(5, option.rect.height() - 7, -5, -2)
+        colors = _colors(option.widget)
         painter.save()
-        painter.setPen(QColor(COLORS['secondary']))
-        painter.setBrush(QColor(COLORS['control']))
+        painter.setPen(QColor(colors['secondary']))
+        painter.setBrush(QColor(colors['control']))
         value = index.data(Qt.ItemDataRole.UserRole)
         if value is None:
             pen = painter.pen()
@@ -125,7 +132,7 @@ class ProgressDelegate(QStyledItemDelegate):
             painter.setPen(pen)
             painter.drawRect(rect)
         else:
-            painter.fillRect(rect, QColor(COLORS['control']))
+            painter.fillRect(rect, QColor(colors['control']))
             rect.setWidth(round(rect.width() * max(0, min(100, value)) / 100))
-            painter.fillRect(rect, QColor(COLORS['accent']))
+            painter.fillRect(rect, QColor(colors['accent']))
         painter.restore()

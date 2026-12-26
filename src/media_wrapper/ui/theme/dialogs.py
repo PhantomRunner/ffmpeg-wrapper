@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
+from media_wrapper.i18n import t
+from media_wrapper.ui.localize import localize
 from media_wrapper.ui.theme import apply_theme, theme_colors
 from media_wrapper.ui.theme.icons import icon
 
@@ -56,7 +58,7 @@ class DialogHeader(QFrame):
     def __init__(self, dialog: QDialog) -> None:
         super().__init__(dialog)
         self.setObjectName('dialogHeader')
-        self.setAccessibleName('Dialog title bar')
+        self.setAccessibleName(t('Dialog title bar'))
         self._drag_offset = None
         row = QHBoxLayout(self)
         row.setContentsMargins(4, 0, 0, 0)
@@ -71,8 +73,8 @@ class DialogHeader(QFrame):
         self.close_button.setIcon(icon('close', 14, theme_colors(dialog.property('themeResolved'))['text']))
         self.close_button.setIconSize(QSize(14, 14))
         self.close_button.setFixedSize(32, 32)
-        self.close_button.setAccessibleName('Close dialog')
-        self.close_button.setToolTip('Close dialog')
+        self.close_button.setAccessibleName(t('Close dialog'))
+        self.close_button.setToolTip(t('Close dialog'))
         self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_button.clicked.connect(dialog.close)
         row.addWidget(self.close_button)
@@ -133,6 +135,7 @@ class DialogTheme(QObject):
         from media_wrapper.ui.widgets.window_resize import WindowResize
 
         dialog.setProperty('studioDialog', True)
+        localize(dialog)
         dialog.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         apply_theme(dialog, self.parent().property('themeMode') or 'dark')
         # QWidget margins reserve space for the overlay independently of the

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from media_wrapper.i18n import t
 from media_wrapper.ui.theme import theme_colors
 from media_wrapper.ui.theme.icons import icon
 from media_wrapper.ui.theme.tokens import COLORS, PADDING, SPACING
@@ -60,6 +61,9 @@ class ActionButton(QPushButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setIconSize(QSize(16, 16))
         self._refresh_icon()
+
+    def setText(self, text: str) -> None:
+        super().setText(t(text))
 
     def set_icon(self, name: str) -> None:
         """For texts whose wording, for example in another language, does not select an icon."""

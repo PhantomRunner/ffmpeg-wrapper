@@ -24,6 +24,7 @@ from media_wrapper.domain.named_presets import (
     parse_named_preset,
     preset_payload,
 )
+from media_wrapper.i18n import t
 from media_wrapper.ui.widgets.controls import ActionButton
 
 
@@ -71,11 +72,11 @@ class PresetDialog(QDialog):
         self.listing.clear()
         presets = self.window.available_presets()
         for name, preset in sorted(presets.items(), key=lambda pair: (not pair[1].favorite, pair[1].category, pair[0].casefold())):
-            text = ('★ ' if preset.favorite else '') + name + ' · ' + preset.category
+            text = ('★ ' if preset.favorite else '') + t(name) + ' · ' + t(preset.category)
             if preset.default:
-                text += ' · Default'
+                text += t(' · Default')
             row = QListWidgetItem(text)
-            row.setToolTip(preset.description)
+            row.setToolTip(t(preset.description))
             row.setData(Qt.ItemDataRole.UserRole, name)
             self.listing.addItem(row)
             row.setSelected(name in selected)
@@ -99,8 +100,8 @@ class PresetDialog(QDialog):
         self.buttons['Export…'].setEnabled(bool(names) and self.repository is not None)
         self.buttons['Import…'].setEnabled(writable and self.repository is not None)
         self.buttons['Reset factory presets'].setEnabled(writable)
-        self.message.setText((entry.description or 'Edit the current output and save it to update processing settings.') if entry else
-                             'Choose a preset to view its purpose. Use Save preset in Workspace to save processing settings.')
+        self.message.setText(t((entry.description or 'Edit the current output and save it to update processing settings.') if entry else
+                               'Choose a preset to view its purpose. Use Save preset in Workspace to save processing settings.'))
 
     def _updated(self, values):
         self.window.presets_loaded(values)
@@ -111,7 +112,7 @@ class PresetDialog(QDialog):
             if error:
                 error(message)
             else:
-                self.message.setText(message)
+                self.message.setText(t(message))
 
         if self.repository:
             self.window.controller.service('presets', action, self._updated, failed)
@@ -129,19 +130,19 @@ class PresetDialog(QDialog):
     def apply(self):
         if len(names := self.selected_names()) == 1:
             if not self.window.draft.editable_outputs():
-                self.message.setText('Import and inspect a source first, then select its output in Workspace.')
+                self.message.setText(t('Import and inspect a source first, then select its output in Workspace.'))
                 return
             self.window.apply_preset('named:' + names[0])
             self.close()
 
     def duplicate(self):
         name = self.selected_names()[0]
-        new, accepted = QInputDialog.getText(self, 'Duplicate preset', 'Name for the copy', text=f'{name} copy')
+        new, accepted = QInputDialog.getText(self, 'Duplicate preset', 'Name for the copy', text=t('{name} copy', name=t(name)))
         if not accepted:
             return
         new = new.strip()
         if new in self.window.available_presets():
-            self.message.setText('A preset already uses that name.')
+            self.message.setText(t('A preset already uses that name.'))
             return
         entry = self.window.available_presets()[name]
         self._perform(lambda: self.repository.duplicate(name, new) if self.repository else
@@ -165,7 +166,7 @@ class PresetDialog(QDialog):
         new = title.text().strip()
         updated = replace(entry, name=new, category=category.text().strip(), description=description.text().strip())
         if new != name and new in self.window.available_presets():
-            self.message.setText('A preset already uses that name.')
+            self.message.setText(t('A preset already uses that name.'))
             return
 
         def write():
@@ -199,7 +200,7 @@ class PresetDialog(QDialog):
 
     def delete(self):
         names = self.selected_names()
-        if QMessageBox.question(self, 'Delete presets', f'Delete {len(names)} selected preset(s)?') != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, 'Delete presets', t('Delete the selected presets ({count})?', count=len(names))) != QMessageBox.StandardButton.Yes:
             return
         self._perform(lambda: self.repository.delete(names) if self.repository else
                       {name: entry for name, entry in self.window.named_presets.items() if name not in names})
@@ -222,7 +223,7 @@ class PresetDialog(QDialog):
                     QMessageBox.question(self, 'Replace presets', message) == QMessageBox.StandardButton.Yes):
                 self._perform(lambda: self.repository.import_presets(path, True))
             else:
-                self.message.setText(message)
+                self.message.setText(t(message))
 
         self._perform(lambda: self.repository.import_presets(path), error=conflict)
 
@@ -231,4 +232,4 @@ class PresetDialog(QDialog):
         filename, _ = QFileDialog.getSaveFileName(self, 'Export selected presets', 'media-presets.json', 'JSON (*.json)')
         if filename:
             self.window.controller.service('preset export', lambda: self.repository.export_presets(Path(filename), names),
-                                           lambda _result: self.message.setText(f'Saved presets: {filename}'), self.message.setText)
+                                           lambda _result: self.message.setText(t('Saved presets: {path}', path=filename)), self.message.setText)

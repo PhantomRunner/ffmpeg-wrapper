@@ -125,7 +125,7 @@ class DraftController(QObject):
 
     def launch(self, role, worker, callback, on_error=None):
         if role in self.calls:
-            self.notice.emit(f'{role.title()} is already running.')
+            self.notice.emit(t('This is already in progress. Wait for it to finish.'))
             return False
         call = BackgroundCall(role, worker, self, self.generation)
         self.calls[role], self.callbacks[role] = call, (callback, on_error)
@@ -373,7 +373,7 @@ class DraftController(QObject):
         records = self.queue.add_many(tuple(i.plan for i in ready), self.binaries,
                                       fingerprints={i.plan.media.path: i.fingerprint for i in ready})
         if not records and self.queue.persistence_error:
-            self.notice.emit(f'Unable to save the queue: {self.queue.persistence_error}')
+            self.notice.emit(t('Unable to save the queue: {error}', error=self.queue.persistence_error))
             self.changed.emit()
             return ()
         for item, record in zip(ready, records, strict=False):
@@ -385,7 +385,7 @@ class DraftController(QObject):
             self.queue.start()
         skipped = len(result.items) - len(records)
         if announce:
-            self.notice.emit(f'Added {len(records)} job(s); {skipped} blocked output(s) remain in Workspace.')
+            self.notice.emit(t('Jobs added: {count}. Blocked outputs left in Workspace: {skipped}.', count=len(records), skipped=skipped))
         self.changed.emit()
         return records
 

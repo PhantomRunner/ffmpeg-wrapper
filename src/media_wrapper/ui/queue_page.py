@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from media_wrapper.domain.capabilities import GPU_ENCODERS
 from media_wrapper.domain.tasks import RETRYABLE, TERMINAL, TaskStatus
+from media_wrapper.i18n import t
 from media_wrapper.ui.models.tasks import (
     ProgressDelegate,
     TaskModel,
@@ -40,11 +41,11 @@ def size_text(size):
     if size is None:
         return '—'
     if size < 1024:
-        return f'{size:,} B'
+        return f"{size:,} {t('bytes')}"
     for unit in ('KiB', 'MiB', 'GiB', 'TiB'):
         size /= 1024
         if size < 1024 or unit == 'TiB':
-            return f'{size:,.1f} {unit}'
+            return f'{size:,.1f} {t(unit)}'
 
 
 def verified_characteristics(record):
@@ -65,7 +66,7 @@ def result_values(record):
     difference = '—'
     if source_size and output_size is not None:
         change = output_size - source_size
-        difference = f'{"+" if change > 0 else "−" if change < 0 else ""}{size_text(abs(change))} · {output_size / source_size:.1%} of source'
+        difference = f'{"+" if change > 0 else "−" if change < 0 else ""}{size_text(abs(change))} · ' + t('{share} of source', share=f'{output_size / source_size:.1%}')
     profiles = record.plan.streams
     requested = tuple(item.profile.encoder for item in profiles)
     args = record.commands[-1] if record.commands else record.command
@@ -76,12 +77,12 @@ def result_values(record):
     shown = actual if len(actual) == len(requested) else requested
     encoders = ', '.join(dict.fromkeys(
         f'{encoder} · CRF {item.profile.crf}' if item.profile.crf is not None else
-        f'{encoder} · {item.profile.bitrate / 1000:g} kb/s configured' if item.profile.bitrate is not None else encoder
+        t('{encoder} · {rate} kb/s configured', encoder=encoder, rate=f'{item.profile.bitrate / 1000:g}') if item.profile.bitrate is not None else encoder
         for encoder, item in zip(shown, profiles, strict=True)
     ))
-    return (record.plan.media.path.name, record.plan.output.path.name, record.status.value, size_text(source_size),
+    return (record.plan.media.path.name, record.plan.output.path.name, t(record.status.value), size_text(source_size),
             size_text(output_size), difference, duration_text(record.elapsed_seconds),
-            verified_characteristics(record), encoders, 'Verified' if record.result is not None else '—')
+            verified_characteristics(record), encoders, t('Verified') if record.result is not None else '—')
 
 
 class QueueModel(TaskModel):
@@ -94,21 +95,30 @@ class QueueModel(TaskModel):
         record = self.records[index.row()]
         if role == self.ID_ROLE:
             return record.id
+        if index.column() == 1 and role == Qt.ItemDataRole.DisplayRole:
+            # The folder is in the tooltip: a full path would leave no room for the name.
+            return record.plan.output.path.name
+        if index.column() == 3 and record.status == TaskStatus.COMPLETED:
+            # FFmpeg's last report comes shortly before its end.
+            if role == Qt.ItemDataRole.UserRole:
+                return 100.0
+            if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole):
+                return '100%'
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole, Qt.ItemDataRole.ToolTipRole):
             if index.column() == 2 and getattr(record, 'cancel_requested', False) and record.status not in TERMINAL:
-                return 'Cancelling'
+                return t('Cancelling')
             if index.column() == 3 and record.status not in TERMINAL:
-                stage = record.stage
-                if record.pass_count > 1 and stage == 'Encoding':
-                    stage = f'Pass {record.pass_index}/{record.pass_count}'
+                stage = t(record.stage)
+                if record.pass_count > 1 and record.stage == 'Encoding':
+                    stage = t('Pass {index}/{count}', index=record.pass_index, count=record.pass_count)
                 if stage:
                     percent = record.progress.percent
                     return f'{stage} · {percent:.1f}%' if percent is not None else stage
             if index.column() == 4:
-                return f'{record.progress.speed:.2f}×' if record.progress.speed is not None else 'Unknown'
+                return f'{record.progress.speed:.2f}×' if record.progress.speed is not None else t('Unknown')
             if index.column() == 5:
                 elapsed = record.elapsed
-                return f'{elapsed:.1f}s' if elapsed is not None and elapsed < 60 else duration_text(elapsed)
+                return t('{n} s', n=f'{elapsed:.1f}') if elapsed is not None and elapsed < 60 else duration_text(elapsed)
         return super().data(index, role)
 
 
@@ -195,7 +205,7 @@ class QueuePage(QWidget):
         self.search.setPlaceholderText('Search filename, operation or output…')
         self.search.setAccessibleName('Search queue')
         self.filter = ReadableComboBox()
-        self.filter.addItems(['All', 'Queued', 'Running', 'Completed', 'Failed', 'Cancelled', 'Interrupted', 'History'])
+        self._fill_filter(('Queued', 'Running'))
         self.filter.setAccessibleName('Job filter')
         filters.addWidget(self.search, 1)
         filters.addWidget(self.filter)
@@ -253,21 +263,24 @@ class QueuePage(QWidget):
         if self._results_mode == enabled:
             return
         self._results_mode = self.proxy.results_only = enabled
-        self.search.setAccessibleName('Search results' if enabled else 'Search queue')
+        self.search.setAccessibleName(t('Search results') if enabled else t('Search queue'))
         for name in ('start', 'stop', 'cancel', 'cancel_all', 'up', 'down', 'remove', 'load', 'save', 'save_selected',
                      'continue_on_error', 'stop_on_error'):
             self.buttons[name].setVisible(not enabled)
         self.filter.blockSignals(True)
         self.filter.clear()
-        self.filter.addItems(['All', *([] if enabled else ['Queued', 'Running']),
-                              'Completed', 'Failed', 'Cancelled', 'Interrupted', 'History'])
+        self._fill_filter(() if enabled else ('Queued', 'Running'))
         self.filter.blockSignals(False)
         self._filter()
         if self._queue is not None:
             self.render(self._queue, self._busy)
 
+    def _fill_filter(self, unfinished):
+        for state in ('All', *unfinished, 'Completed', 'Failed', 'Cancelled', 'Interrupted', 'History'):
+            self.filter.addItem(t(state), state)
+
     def _filter(self, *_):
-        self.proxy.configure(self.filter.currentText(), self.search.text())
+        self.proxy.configure(self.filter.currentData() or 'All', self.search.text())
         self.render_selection()
         if self._queue is not None:
             self._update_summary(self._queue)
@@ -310,37 +323,37 @@ class QueuePage(QWidget):
     def _update_summary(self, queue):
         records = self.filtered_records()
         counts = Counter(r.status for r in records)
-        details = [f'{state.value}: {counts[state]}' for state in TaskStatus if counts[state]]
+        details = [f'{t(state.value)}: {counts[state]}' for state in TaskStatus if counts[state]]
         if self._results_mode:
             completed = [r for r in records if r.result is not None and r.result.size_bytes is not None]
             if completed:
                 output_size = sum(r.result.size_bytes for r in completed)
                 sources = {r.plan.media.path: r.plan.media.size_bytes for r in completed}
-                original = (f'{size_text(sum(sources.values()))} original → '
+                original = (t('{size} original → ', size=size_text(sum(sources.values())))
                             if all(size is not None for size in sources.values()) else '')
-                details.append(f'{original}{size_text(output_size)} verified output')
+                details.append(original + t('{size} verified output', size=size_text(output_size)))
         elif queue.running:
             batch = tuple(r for r in queue.records if r.id in queue.batch_ids)
             active = queue.active.record if queue.active is not None else None
             finished = sum(r.status in TERMINAL for r in batch)
             if batch:
-                details.append(f'{finished}/{len(batch)} attempts finished')
+                details.append(t('{done}/{count} attempts finished', done=finished, count=len(batch)))
                 if (active and active.id in queue.batch_ids and active.status not in TERMINAL
                         and active.pass_count and active.progress.percent is not None):
                     fraction = (max(0, active.pass_index - 1) + active.progress.percent / 100) / active.pass_count
                     batch_percent = (finished + min(0.999, max(0, fraction))) / len(batch) * 100
-                    details.append(f'{batch_percent:.1f}% estimated batch work')
+                    details.append(t('{percent}% estimated batch work', percent=f'{batch_percent:.1f}'))
             if active and active.progress.eta is not None and active.pass_index == active.pass_count and active.stage == 'Encoding':
-                details.append(f'Current encode ETA {duration_text(active.progress.eta)}')
+                details.append(t('Current encode ETA {time}', time=duration_text(active.progress.eta)))
             if queue.stop_requested:
-                details.append('Stops after the current job')
+                details.append(t('Stops after the current job'))
         if queue.persistence_error:
-            details.append(queue.persistence_error)
+            details.append(t(queue.persistence_error))
         if queue.runtime_notice:
-            details.append(queue.runtime_notice)
+            details.append(t(queue.runtime_notice))
         empty = 'No results. Verified outputs and other attempts appear here.' if self._results_mode else (
             'No jobs. Configure files in Workspace, then add them to the queue.')
-        self.summary.setText(' · '.join(details) if details else empty)
+        self.summary.setText(' · '.join(details) if details else t(empty))
 
     def render_selection(self, *_):
         selected = self.selected_records()
@@ -368,7 +381,8 @@ class QueuePage(QWidget):
         self._render_results(selected)
         if single is None:
             for widget in (self.settings, self.commands, self.logs):
-                widget.setPlainText(f'{len(selected)} jobs selected.' if selected else 'Select a job to inspect its settings, commands and logs.')
+                widget.setPlainText(t('Jobs selected: {count}.', count=len(selected)) if selected else
+                                    t('Select a job to inspect its settings, commands and logs.'))
             return
         record = single
         changed_selection = self._detail_record_id != record.id
