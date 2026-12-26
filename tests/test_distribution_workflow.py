@@ -8,6 +8,7 @@ def test_distribution_workflow_uses_shared_native_commands_and_keeps_failure_rep
     root = Path(__file__).resolve().parents[1]
     workflow = yaml.load((root / '.github/workflows/distribution.yml').read_text(), Loader=yaml.BaseLoader)
     assert workflow['on']['push']['branches'] == ['main', 'release/v*', 'codex/release-*']
+    assert workflow['on']['push']['tags'] == ['v*']
     assert 'workflow_dispatch' in workflow['on']
     linux, windows = workflow['jobs']['linux'], workflow['jobs']['windows']
     assert linux['runs-on'] == 'ubuntu-24.04'
@@ -21,6 +22,18 @@ def test_distribution_workflow_uses_shared_native_commands_and_keeps_failure_rep
         assert 'reports/**' in uploads[0]['with']['path']
         assert all(step['with']['retention-days'] == '14' for step in uploads)
         assert 'success()' in uploads[1]['if']
+
+
+def test_only_a_version_tag_publishes_and_only_after_both_platforms_passed():
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.load((root / '.github/workflows/distribution.yml').read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+    assert workflow['permissions'] == {'contents': 'read'}
+    assert [name for name, job in workflow['jobs'].items() if 'permissions' in job] == ['release']
+    release = workflow['jobs']['release']
+    assert release['if'] == "startsWith(github.ref, 'refs/tags/v')"
+    assert release['needs'] == ['linux', 'windows']
+    command = release['steps'][-1]['run']
+    assert '--prerelease' in command and '.github/release-notes/$GITHUB_REF_NAME.md' in command
 
 
 def test_regular_ci_installs_the_pinned_verification_tools():
