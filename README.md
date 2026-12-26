@@ -1,38 +1,73 @@
-# MediaWrapper 2.0.0
+# MediaWrapper 3.0.0
 
-A PySide6 desktop workbench for remuxing, compressing and converting media with
-FFmpeg on Windows and Linux x86-64. This is a release candidate. See the
-[release notes and audit](RELEASE-2.0.0.md) and [build guide](BUILD-QUICKSTART.md).
+A desktop program that makes recordings smaller, prepares them for editing and
+converts them with FFmpeg on Windows and Linux x86-64. No knowledge of codecs is
+needed. The interface is available in English and Russian. This is a release
+candidate. See the [release notes and audit](RELEASE-3.0.0.md) and
+[build guide](BUILD-QUICKSTART.md).
 
-## Process a batch
+## Start here
 
-1. Install **FFmpeg and FFprobe** on the host. Put both on PATH or choose
-   their directory in **Settings** (`Ctrl+,`). The Docker image includes both.
-2. In **Workspace** (`Alt+1`), import files (`Ctrl+O`) or a folder. Inspect a
+1. Drop recordings or a folder onto the **Home** screen.
+2. Choose what should be done:
+
+   | Goal | Result |
+   | --- | --- |
+   | Compress for storage | HEVC video in MKV, sound copied. Uses the graphics card when it passes a test, otherwise the processor |
+   | Prepare for editing | MOV with uncompressed sound for DaVinci Resolve, DNxHR for the free version on Linux, or MP4 for other editors |
+   | Send in a chat | One MP4 under 10, 50, 500 MB or 2 GB. Resolution and frame rate are lowered only when the limit requires it |
+   | MP4 that opens anywhere | H.264 and AAC. Suitable streams are copied without quality loss |
+
+3. Press the button at the bottom. It shows the progress of the whole run.
+
+Original files are never changed and existing files are never replaced. Each
+result is checked with FFprobe before it gets its final name. **Cancel** removes
+the unfinished copy. If a job fails, its partial file is kept for inspection.
+
+**FFmpeg:** if it is not found, the Home screen offers to download it on Windows
+(119 MB, compared with a fixed SHA-256 checksum) or shows the installation
+command on Linux. You can also choose a folder that already contains it. The
+Docker image includes it.
+
+The home screen works with a mouse, touch or the keyboard alone (`Tab`, arrow
+keys, `Enter`, `Escape`, `Delete` to remove a file). Animations follow the system
+setting for reduced motion. The language, theme and animations can be changed in
+**Settings** (`Ctrl+,`); a new language applies after a restart.
+
+## Expert mode: detailed control of a batch
+
+The **Expert mode** switch shows the editor, queue and results. `Alt+Home`
+returns to the Home screen, which uses the same list of files.
+
+1. In **Workspace** (`Alt+1`), import files (`Ctrl+O`) or a folder. Inspect a
    source with `Ctrl+I`. Checkboxes include files in the batch. Highlighting
    selects files for inspection. **Edit scope** controls which files receive
    changes. **Mixed** keeps per-file values until you change that field.
-3. Choose Remux, Compress or Convert, select streams and configure one or more
+2. Choose Remux, Compress or Convert, select streams and configure one or more
    outputs. Use **Validate** to check the plan. **Cancel validation** prevents
    this request from adding jobs. Optional numbering resolves name collisions.
-4. **Add to queue** leaves an idle queue stopped. **Start processing** queues
+3. **Add to queue** leaves an idle queue stopped. **Start processing** queues
    ready outputs and starts processing. Blocked outputs remain in Workspace.
    Jobs retain their own settings. The application checks staged outputs with
    FFprobe before publishing them and refuses to overwrite existing files.
-5. In **Queue** (`Alt+2`), follow progress, inspect commands and logs, retry
+4. In **Queue** (`Alt+2`), follow progress, inspect commands and logs, retry
    failed jobs or stop after the current job. Under **More actions**, save
    the whole unfinished queue or just selected unfinished jobs. Queue JSON
    contains local paths. Loading it checks source sizes, modification times
    and destination conflicts again.
-6. In **Results** (`Alt+3`), filter by status or filename. Choose **More
+5. In **Results** (`Alt+3`), filter by status or filename. Choose **More
    actions → Export filtered results** for a JSON report of finished attempts.
    It includes filenames, sizes, durations, verification status and codecs.
    Full paths, commands and logs are omitted. Use a new file for each export.
    JSON documents are limited to 1 MiB.
 
-Hardware encoding depends on the selected FFmpeg build, GPU and driver.
-Use Settings to test device support. The workbench does not include playback,
-timeline editing or recording.
+Hardware encoding (NVENC, AMF, Quick Sync, VAAPI) depends on the selected FFmpeg
+build, GPU and driver. Listed encoders are tested with short encodes at startup,
+and only working ones are offered. The quality scale (CRF) is translated to each
+encoder. NVENC and AMF were calibrated on real hardware; Quick Sync and VAAPI use
+estimated values. Built-in expert presets use the processor by default.
+
+The program does not include playback, timeline editing or recording.
 
 ## Run with Docker (Linux, Windows or macOS)
 
@@ -79,7 +114,8 @@ docker compose --profile test run --build --rm tests
 - **PySide6 6.7.3**, including matching Essentials, Addons and shiboken6, installed
   automatically by pip. This pins the project's minimum Qt series instead of
   silently upgrading to a newer Qt/glibc requirement.
-- FFmpeg and FFprobe on PATH, or both in a directory selected in Settings.
+- FFmpeg and FFprobe: on PATH, in a directory selected in Settings, or downloaded
+  from the Home screen on Windows.
 - Linux: a graphical X11/Wayland session, glibc-based distribution, and Qt system
   libraries. On Debian/Ubuntu install:
 
