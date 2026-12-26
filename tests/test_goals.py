@@ -17,6 +17,7 @@ from media_wrapper.domain.goals import (
     clean_options,
     default_options,
     is_already_compact,
+    main_video,
     plan_goal,
 )
 from media_wrapper.domain.media import MediaFile, MediaStream
@@ -123,9 +124,15 @@ def clips(tmp_path_factory):
     subprocess.run([str(binaries.ffmpeg), '-v', 'error', *inputs, '-map', '0', '-map', '1', '-map', '2', '-c:v', 'libx264',
                     '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', str(folder / 'obs.mkv')],
                    check=True, timeout=30)
-    subprocess.run([str(binaries.ffmpeg), '-v', 'error', '-display_rotation', '90', '-i', str(folder / 'obs.mkv'), '-map', '0:v',
-                    '-map', '0:a:0', '-c', 'copy', str(folder / 'phone.mp4')], check=True, timeout=30)
-    return binaries, {path.stem: MediaService(binaries).inspect(path) for path in folder.iterdir()}
+    # -display_rotation needs FFmpeg 6; older versions, as in Debian 11, turn this metadata into the same flag.
+    for before, after in ((['-display_rotation', '90'], []), ([], ['-metadata:s:v:0', 'rotate=90'])):
+        result = subprocess.run([str(binaries.ffmpeg), '-v', 'error', '-y', *before, '-i', str(folder / 'obs.mkv'), '-map', '0:v',
+                                 '-map', '0:a:0', '-c', 'copy', *after, str(folder / 'phone.mp4')], timeout=30)
+        if result.returncode == 0:
+            break
+    media = {path.stem: MediaService(binaries).inspect(path) for path in folder.iterdir()}
+    assert main_video(media['phone']).display_size == (360, 640)
+    return binaries, media
 
 
 @pytest.mark.parametrize('source', ['obs', 'phone'])
