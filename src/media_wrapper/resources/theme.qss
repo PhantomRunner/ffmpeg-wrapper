@@ -86,7 +86,7 @@ QFrame#dropZone[active="true"] { background: $selection; border-color: $accent; 
 QLabel[role="homeTitle"] { font-size: 17px; font-weight: 600; }
 QFrame[role="notice"] { background: $selection; border: 1px solid $border; border-radius: ${radius}px; }
 QPushButton[variant="segment"]:checked:disabled { background: $selection; color: $accent; border-color: $border; }
-QPushButton[variant="rowAction"] { background: transparent; border-color: transparent; padding: 0px; min-height: 0px; }
+QPushButton[variant="rowAction"] { background: transparent; border-color: transparent; padding: 0px; min-height: 42px; }
 QPushButton[variant="rowAction"]:hover { background: $hover; }
 QPushButton[variant="rowAction"]:focus { border-color: $accent; }
 QWidget#homePage { background: $background; }

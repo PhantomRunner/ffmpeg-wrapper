@@ -139,7 +139,9 @@ def test_touch_targets_are_large_enough(home, clip):
     add(app, window, clip())
     row = next(iter(window.home.rows.values()))
     window.home.picker.set_expanded(True, animate=False)
-    app.processEvents()
+    # Rows shrink to their contents a few layout passes later, and buttons must not shrink with them.
+    for _ in range(10):
+        app.processEvents()
     buttons = [*window.home.picker.cards, window.home.action, window.home.add_files, window.home.choose_folder,
                *(button for button in row.findChildren(type(window.home.add_files).__mro__[1]) if button.isVisible())]
     assert len(buttons) >= 8
