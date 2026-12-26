@@ -1,3 +1,5 @@
+import os
+import subprocess
 from dataclasses import replace
 from fractions import Fraction
 from threading import Event
@@ -10,6 +12,7 @@ from media_wrapper.application.conversion_service import (
     ConversionRequest,
     conversion_plan,
 )
+from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_task import OperationTask
 from media_wrapper.domain.media import MediaFile, MediaStream
 from media_wrapper.domain.operations import (
@@ -106,8 +109,32 @@ def test_target_size_estimate_and_two_pass(video_sample):
     assert len(commands) == 2
     assert commands[0][commands[0].index('-pass:0') + 1] == '1'
     assert commands[1][commands[1].index('-pass:0') + 1] == '2'
-    assert '-default_mode' not in commands[0]
-    assert commands[1][-5:-3] == ['-default_mode', 'passthrough']
+    # Another muxer could count frames differently and leave the second pass without statistics.
+    assert commands[0][-5:-1] == commands[1][-5:-1] == ['-default_mode', 'passthrough', '-f', 'matroska']
+    assert commands[0][-1] == os.devnull and '-y' in commands[0] and '-n' not in commands[0]
+    assert '-n' in commands[1] and '-y' not in commands[1]
+
+
+@pytest.mark.parametrize('container', [Container.MP4, Container.MOV, Container.MATROSKA])
+def test_both_passes_see_the_same_frames(video_sample, tmp_path, container):
+    from media_wrapper.domain.target_size import apply_target_size
+    binaries, _ = video_sample
+    if 'libx264' not in list_encoders(binaries.ffmpeg, Event()):
+        pytest.skip('Selected FFmpeg lacks libx264')
+    source = tmp_path / 'uneven.mkv'
+    subprocess.run([str(binaries.ffmpeg), '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=60:d=2',
+                    '-vf', "select='not(between(mod(n,40),10,22))'", '-c:v', 'libx264', '-preset', 'ultrafast',
+                    '-pix_fmt', 'yuv420p', str(source)], check=True, timeout=30)
+    output = (tmp_path / 'result').with_suffix('.mkv' if container == Container.MATROSKA else f'.{container.value}')
+    plan = apply_target_size(conversion_plan(MediaService(binaries).inspect(source), ConversionRequest(
+        output, container, ((0, 'libx264'),), mode='target', target_size_bytes=200000)))
+    for command in CommandBuilder().build_passes(binaries.ffmpeg, plan, frozenset({'libx264'}), tmp_path / 'passes'):
+        subprocess.run(command, check=True, timeout=30, capture_output=True)
+    analysed = [line for line in (tmp_path / 'passes-0.log').read_text().splitlines() if line.startswith('in:')]
+    counted = subprocess.run([str(binaries.ffprobe), '-v', 'error', '-count_frames', '-select_streams', 'v', '-show_entries',
+                              'stream=nb_read_frames', '-of', 'csv=p=0', str(output)],
+                             check=True, timeout=30, capture_output=True, text=True).stdout
+    assert int(counted.strip().strip(',')) == len(analysed)
 
 
 def test_target_size_budgets_copied_auxiliary_streams(tmp_path):

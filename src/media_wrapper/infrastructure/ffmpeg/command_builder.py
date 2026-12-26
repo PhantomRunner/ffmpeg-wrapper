@@ -15,7 +15,7 @@ from media_wrapper.domain.operations import OperationPlan, PreservationPolicy
 from media_wrapper.domain.remux import Container, RemuxRequest
 
 
-def _output_args(container: Container, destination: Path) -> list[str]:
+def _output_args(container: Container, destination: Path, *, faststart: bool = True) -> list[str]:
     args = []
     if container in {Container.MATROSKA, Container.WEBM}:
         # Older muxers otherwise infer a default track despite an explicit disposition of zero.
@@ -24,7 +24,7 @@ def _output_args(container: Container, destination: Path) -> list[str]:
     # option only controls synthesis; an explicitly mapped timed track is copied.
     elif container in {Container.MP4, Container.MOV}:
         args.extend(['-write_tmcd', '0'])
-    if container in {Container.MP4, Container.M4A}:
+    if faststart and container in {Container.MP4, Container.M4A}:
         # Put the index first so browsers and messengers can play before the whole file arrives.
         args.extend(['-movflags', '+faststart'])
     return [*args, '-f', CONTAINERS[container].muxer, str(destination)]
@@ -141,6 +141,11 @@ class CommandBuilder:
         common = self._encoding_args(ffmpeg, plan, available_encoders, progress=True)
         position = next(i for i, s in enumerate(plan.streams) if s.profile.encoder == 'libx264')
         output_args = _output_args(plan.output.container, plan.output.execution_path)
-        first = common + [f'-pass:{position}', '1', f'-passlogfile:{position}', str(passlog), '-f', 'null', os.devnull]
+        # The container decides how FFmpeg repeats or drops frames, and both passes must see the same ones.
+        # The null muxer counts differently: with FFmpeg 4 the second pass then runs out of statistics.
+        first = common + [f'-pass:{position}', '1', f'-passlogfile:{position}', str(passlog),
+                          *_output_args(plan.output.container, Path(os.devnull), faststart=False)]
+        # The null device always exists, so -n would refuse it.
+        first[first.index('-n')] = '-y'
         second = common + [f'-pass:{position}', '2', f'-passlogfile:{position}', str(passlog)] + output_args
         return [first, second]
