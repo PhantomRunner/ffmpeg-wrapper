@@ -55,8 +55,9 @@ def icon(name: str, size: int = 16, color: str | None = None) -> QIcon:
                f'fill="none" stroke="{stroke}" stroke-width="1.7" '
                f'stroke-linecap="round" stroke-linejoin="round">{path}</svg>')
         renderer = QSvgRenderer(QByteArray(svg.encode()))
-        for scale in (1, 2, 3):
-            pixmap = QPixmap(size * scale, size * scale)
+        # Fractional densities need their own drawing: Qt shrinks a larger one without smoothing.
+        for scale in (1, 1.25, 1.5, 1.75, 2, 2.5, 3):
+            pixmap = QPixmap(round(size * scale), round(size * scale))
             pixmap.fill(Qt.GlobalColor.transparent)
             painter = QPainter(pixmap)
             renderer.render(painter)
