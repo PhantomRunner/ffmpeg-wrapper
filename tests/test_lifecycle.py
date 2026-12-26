@@ -98,6 +98,13 @@ def test_closing_while_processing_asks_and_then_exits_cleanly(video_sample, monk
         window.close()
 
 
+def test_window_name_needs_no_account_name(tmp_path, monkeypatch):
+    # In a container the user can have neither these variables nor a record in the user database.
+    for variable in ('LOGNAME', 'USER', 'LNAME', 'USERNAME'):
+        monkeypatch.delenv(variable, raising=False)
+    assert server_name(tmp_path) == server_name(tmp_path)
+
+
 def test_later_launch_hands_its_files_to_the_open_window(tmp_path):
     import json
     import subprocess

@@ -1,7 +1,7 @@
 """Hand files opened from the desktop to the window that is already running."""
-import getpass
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,7 +13,9 @@ _LIMIT = 1_048_576
 
 def server_name(data_dir: Path) -> str:
     """One window per user and data folder: two windows cannot share one stored queue."""
-    identity = f'{getpass.getuser()}\n{data_dir.absolute()}'
+    # A user name can be missing, for example in a container; Windows profiles differ by their folder.
+    user = os.getuid() if hasattr(os, 'getuid') else ''
+    identity = f'{user}\n{data_dir.absolute()}'
     return 'MediaWrapper-' + hashlib.sha256(identity.encode('utf-8')).hexdigest()[:16]
 
 
