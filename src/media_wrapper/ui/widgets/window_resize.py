@@ -1,6 +1,6 @@
-"""Edge resizing for the custom title bar, including window-manager fallback."""
+"""Edge resizing for the title bar of a themed dialog, including window-manager fallback."""
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import QMainWindow, QWidget
+from PySide6.QtWidgets import QWidget
 
 
 class WindowResize(QObject):
@@ -10,12 +10,8 @@ class WindowResize(QObject):
         super().__init__(window)
         self.window = window
         self._drag = None
-        surfaces = [window]
-        if isinstance(window, QMainWindow):
-            surfaces.extend((window.centralWidget(), window.statusBar()))
-        for surface in surfaces:
-            surface.setMouseTracking(True)
-            surface.installEventFilter(self)
+        window.setMouseTracking(True)
+        window.installEventFilter(self)
 
     def edges_at(self, point):
         edges = Qt.Edge(0)

@@ -90,7 +90,7 @@ def verify_lifecycle(installer, root, installation, executable, uninstaller):
                            f'{result.stdout}\n{result.stderr}\n{report_message}')
     report = json.loads(report_file.read_text(encoding='utf-8'))
     if (not all(report.get(key) for key in ('success', 'outputs_verified', 'history_persisted', 'immutable_snapshots'))
-            or report.get('tasks') != ['Completed'] * 3 or report.get('player_instantiated') is not False):
+            or report.get('tasks') != ['Completed'] * 3):
         raise RuntimeError(f'Installed application verification did not pass: {report}')
     queue = output / 'data/queue.sqlite3'
     with queue.open('rb') as database:

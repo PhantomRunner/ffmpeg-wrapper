@@ -41,7 +41,7 @@ def stylesheet(scheme: str = 'dark') -> str:
     resource = files('media_wrapper').joinpath('resources')
     prefix = 'light-' if scheme == 'light' else ''
     assets = {name: str(resource.joinpath(prefix + filename)).replace('\\', '/') for name, filename in (
-        ('check_icon', 'check.svg'), ('minus_icon', 'minus.svg'), ('radio_icon', 'radio.svg'),
+        ('check_icon', 'check.svg'), ('minus_icon', 'minus.svg'),
         ('chevron_down', 'chevron-down.svg'), ('chevron_up', 'chevron-up.svg'),
         ('chevron_right', 'chevron-right.svg'), ('close_icon', 'close.svg'),
     )}

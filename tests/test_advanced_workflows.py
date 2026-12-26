@@ -2,13 +2,11 @@
 import json
 import subprocess
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QApplication
 from test_operation_task import wait
 
-from media_wrapper.application.batch_service import output_name, plan_batch
 from media_wrapper.application.conversion_service import conversion_plan
 from media_wrapper.application.diagnostic_service import (
     diagnostic_snapshot,
@@ -18,12 +16,15 @@ from media_wrapper.application.diagnostic_service import (
 from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_task import OperationTask
 from media_wrapper.application.profile_service import export_profile, import_profile
-from media_wrapper.application.queue_document_service import load_queue, save_queue
+from media_wrapper.application.queue_document_service import (
+    load_queue_snapshot,
+    save_queue,
+)
+from media_wrapper.application.task_queue import TaskQueue
 from media_wrapper.domain.conversion import ConversionRequest
 from media_wrapper.domain.custom_options import parse_custom_options
 from media_wrapper.domain.media import MediaStream
 from media_wrapper.domain.operations import (
-    MediaOperation,
     PreservationPolicy,
 )
 from media_wrapper.domain.profile_document import parse_profile, profile_payload
@@ -31,8 +32,6 @@ from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskRecord, TaskStatus
 from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
 from media_wrapper.infrastructure.json_documents import read_document, write_document
-from media_wrapper.ui.encoding_view import EncodingView
-from media_wrapper.ui.view_model import DesktopViewModel
 
 
 def request_for(plan):
@@ -68,42 +67,6 @@ def test_profile_rejects_unrepresentable_or_unsafe_choices(tmp_path, key, value)
     payload['settings'][key] = value
     with pytest.raises((ValueError, TypeError)):
         parse_profile(payload, tmp_path / 'out.mkv')
-
-
-def test_profile_ui_roundtrip_preserves_all_supported_fields(sample):
-    app = QApplication.instance() or QApplication([])
-    _, plan = sample
-    view = EncodingView('Compress')
-    view.set_media(plan.media, False)
-    request = replace(request_for(plan), operation=MediaOperation.COMPRESS, track_order=(0,), chapter_policy=PreservationPolicy.STRIP)
-    view.apply_request(request)
-    assert view.request() == request
-    view.deleteLater()
-    app.processEvents()
-
-
-@pytest.mark.parametrize('template', ['../{stem}{ext}', '{stem.__class__}{ext}', '{index:04d}{ext}', '{stem!r}{ext}', 'sub\\{stem}{ext}'])
-def test_restricted_filename_templates(template):
-    with pytest.raises(ValueError):
-        output_name(template, Path('a.wav'), 1, '.mkv')
-
-
-def test_batch_all_or_nothing_and_case_collisions(sample, tmp_path):
-    binaries, plan = sample
-    second = tmp_path / 'second.wav'
-    second.write_bytes(plan.media.path.read_bytes())
-    request = request_for(plan)
-    plans = plan_batch((plan.media.path, second), request, tmp_path, '{stem}_{index}{ext}', binaries, None)
-    assert len(plans) == 2 and not any(p.output.path.exists() for p in plans)
-    with pytest.raises(ValueError, match='collision'):
-        plan_batch((plan.media.path, second), request, tmp_path, 'constant{ext}', binaries, None)
-    with pytest.raises(ValueError, match='collision'):
-        plan_batch((second,), request, tmp_path, 'output{ext}', binaries, None, (tmp_path / 'OUTPUT.mkv',))
-    (tmp_path / 'second_2.mkv').write_bytes(b'keep')
-    with pytest.raises(ValueError, match='exists|collision'):
-        plan_batch((plan.media.path, second), request, tmp_path, '{stem}_{index}{ext}', binaries, None)
-    assert not (tmp_path / (plan.media.path.stem + '_1.mkv')).exists()
-    assert (tmp_path / 'second_2.mkv').read_bytes() == b'keep'
 
 
 @pytest.mark.parametrize('text', ['-y', '-y 1', '-i input', '-map 0', '-f mp4', '-threads 0', '-threads 65',
@@ -158,20 +121,16 @@ def test_queue_roundtrip_revalidation_and_new_pending_attempt(sample, tmp_path):
     path = tmp_path / 'queue.json'
     save_queue(path, (plan,))
     assert 'temporary_path' not in path.read_text() and str(binaries.ffmpeg) not in path.read_text()
-    assert load_queue(path, binaries) == (plan,)
-    model = DesktopViewModel()
-    model.state.binaries = binaries
-    model.exchange_queue(path, True)
-    wait(app, lambda: not model.state.busy)
-    assert len(model.queue.records) == 1
-    assert model.queue.records[0].status == TaskStatus.PENDING and not model.queue.running
-    model.start_queue()
-    wait(app, lambda: not model.queue.running)
-    assert model.queue.records[0].status == TaskStatus.COMPLETED, model.queue.records[0].error
+    plans, fingerprints = load_queue_snapshot(path, binaries)
+    assert plans == (plan,)
+    queue = TaskQueue()
+    record, = queue.add_many(plans, binaries, fingerprints=fingerprints)
+    assert record.status == TaskStatus.PENDING and not queue.running
+    queue.start()
+    wait(app, lambda: not queue.running)
+    assert record.status == TaskStatus.COMPLETED, record.error
     with pytest.raises(ValueError, match='exists|collision'):
-        load_queue(path, binaries)
-    model.deleteLater()
-    app.processEvents()
+        load_queue_snapshot(path, binaries)
 
 
 def test_queue_rejects_changed_source_duplicates_and_unknown_schema(sample, tmp_path):
@@ -179,21 +138,21 @@ def test_queue_rejects_changed_source_duplicates_and_unknown_schema(sample, tmp_
     path = tmp_path / 'queue.json'
     save_queue(path, (plan,))
     with pytest.raises(ValueError, match='collision'):
-        load_queue(path, binaries, (plan.output.path,))
+        load_queue_snapshot(path, binaries, (plan.output.path,))
     with pytest.raises(FileExistsError):
         save_queue(path, (plan,))
     payload = read_document(path)
     payload['jobs'].append(payload['jobs'][0])
     write_document(tmp_path / 'duplicates.json', payload)
     with pytest.raises(ValueError, match='collision'):
-        load_queue(tmp_path / 'duplicates.json', binaries)
+        load_queue_snapshot(tmp_path / 'duplicates.json', binaries)
     payload['jobs'][0]['executable'] = '/bad'
     write_document(tmp_path / 'unsafe.json', payload)
     with pytest.raises(ValueError, match='unknown'):
-        load_queue(tmp_path / 'unsafe.json', binaries)
+        load_queue_snapshot(tmp_path / 'unsafe.json', binaries)
     plan.media.path.write_bytes(b'changed')
     with pytest.raises(ValueError, match='changed'):
-        load_queue(path, binaries)
+        load_queue_snapshot(path, binaries)
     assert not plan.output.path.exists()
 
 
@@ -299,31 +258,7 @@ def test_queue_import_checks_current_encoder_and_missing_source(sample, tmp_path
     save_queue(path, (plan,))
     monkeypatch.setattr('media_wrapper.application.batch_validation.list_encoders', lambda *_: frozenset())
     with pytest.raises(ValueError, match='unavailable'):
-        load_queue(path, binaries)
+        load_queue_snapshot(path, binaries)
     base.media.path.unlink()
     with pytest.raises(FileNotFoundError):
-        load_queue(path, binaries)
-
-
-def test_batch_refuses_existing_case_variant_and_windows_name(sample, tmp_path):
-    binaries, plan = sample
-    (tmp_path / 'OUTPUT.mkv').touch()
-    with pytest.raises(ValueError, match='collision'):
-        plan_batch((plan.media.path,), request_for(plan), tmp_path, 'output{ext}', binaries, None)
-    with pytest.raises(ValueError, match='reserved'):
-        plan_batch((plan.media.path,), request_for(plan), tmp_path, 'CON{ext}', binaries, None)
-
-
-def test_busy_model_prevents_document_overlap(sample, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    binaries, plan = sample
-    model = DesktopViewModel()
-    model.state.binaries, model.state.media, model.state.busy = binaries, plan.media, True
-    path = tmp_path / 'ignored.json'
-    model.exchange_queue(path, False)
-    model.exchange_profile(path, request_for(plan), False)
-    model.export_diagnostics(path, False)
-    model.enqueue_batch((plan.media.path,), request_for(plan), tmp_path, '{stem}{ext}')
-    assert model.thread is None and not path.exists() and model.queue.records == []
-    model.deleteLater()
-    app.processEvents()
+        load_queue_snapshot(path, binaries)

@@ -7,26 +7,35 @@ from threading import Event
 import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
+from test_operation_task import retry as add_retry
 from test_operation_task import wait
 from test_overhaul_processing import run_task
 
-from media_wrapper.application.batch_service import plan_batch
 from media_wrapper.application.conversion_service import conversion_plan
 from media_wrapper.application.diagnostic_service import diagnostic_snapshot
 from media_wrapper.application.errors import ApplicationError
 from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_task import OperationTask
-from media_wrapper.application.output_verification import OutputSizeLimitError, verify_output
+from media_wrapper.application.output_verification import (
+    OutputSizeLimitError,
+    verify_output,
+)
 from media_wrapper.application.task_queue import TaskQueue
 from media_wrapper.domain.capabilities import EncoderStatus
 from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.conversion import ConversionRequest
-from media_wrapper.domain.operations import MediaOperation, PreservationPolicy, StreamSelection
+from media_wrapper.domain.operations import (
+    MediaOperation,
+    PreservationPolicy,
+    StreamSelection,
+)
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskStatus
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import resolve
 from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
-from media_wrapper.infrastructure.ffmpeg.gpu_probe import test_gpu_encoder as probe_gpu_encoder
+from media_wrapper.infrastructure.ffmpeg.gpu_probe import (
+    test_gpu_encoder as probe_gpu_encoder,
+)
 from media_wrapper.ui.flat_main_window import MainWindow
 
 
@@ -263,7 +272,8 @@ def test_mixed_input_batch_queue_preserves_requested_audio_order(editing_sources
     binaries, service, files = editing_sources
     request = ConversionRequest(tmp_path / 'placeholder.mkv', Container.MATROSKA,
                                 ((0, 'copy'), (1, 'copy'), (2, 'copy')), track_order=(2, 0, 1))
-    plans = plan_batch((files['capture.mkv'], files['timed.mov']), request, tmp_path, '{stem}{ext}', binaries, None)
+    plans = tuple(conversion_plan(service.inspect(files[name]), replace(request, destination=tmp_path / f'{files[name].stem}.mkv'))
+                  for name in ('capture.mkv', 'timed.mov'))
     queue = TaskQueue()
     records = queue.add_many(plans, binaries)
     queue.start()
@@ -465,7 +475,7 @@ def test_retry_revalidates_unchanged_staged_media_without_encoding(editing_sourc
     if modified:
         with first.partial_path.open('ab') as staged:
             staged.write(b'x')
-        retry = queue.retry(first.id)
+        retry = add_retry(queue, first, binaries)
     else:
         window.shell.set_page('queue')
         retry_button = window.queue_page.buttons['retry']

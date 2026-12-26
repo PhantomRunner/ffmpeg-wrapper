@@ -3,7 +3,6 @@ from pathlib import Path
 
 from media_wrapper.domain.media import MediaFile, MediaStream
 from media_wrapper.ui.inspection_presenter import format_inspection, stream_values
-from media_wrapper.ui.view_model import DesktopViewModel
 
 
 def test_all_inspection_details_and_real_indices():
@@ -18,21 +17,3 @@ def test_all_inspection_details_and_real_indices():
         assert expected in text
     assert 'Stream 0' not in text
     assert 'unknown' in stream_values(MediaStream(None))
-
-
-def test_stream_selection_uses_indices_and_clears_with_file():
-    model = DesktopViewModel()
-    model._inspected(MediaFile(Path('test.mkv'), streams=(
-        MediaStream(4, 'video', 'h264'), MediaStream(7, 'audio', 'aac'),
-        MediaStream(9, 'data', codec_tag='tmcd'), MediaStream(None),
-    )))
-    assert model.state.selected_streams == (4, 7)
-    model.select_streams((7, 9))
-    assert model.state.selected_streams == (7, 9)
-    model.select_streams((7,))
-    assert model.state.selected_streams == (7,)
-    model.select_streams((0,))
-    assert model.state.selected_streams == (7,)
-    model.select_file(Path('different.mkv'))
-    assert model.state.selected_streams == ()
-    assert model.state.media is None

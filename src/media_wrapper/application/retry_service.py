@@ -2,9 +2,13 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from media_wrapper.application.batch_service import path_key
-from media_wrapper.application.batch_validation import BatchValidation, Fingerprint, fingerprint
+from media_wrapper.application.batch_validation import (
+    BatchValidation,
+    Fingerprint,
+    fingerprint,
+)
 from media_wrapper.application.hardware_selection import cpu_retry_plan
+from media_wrapper.application.operation_validation import path_key
 from media_wrapper.domain.capabilities import GPU_ENCODERS
 from media_wrapper.domain.operations import OperationPlan
 from media_wrapper.domain.tasks import RETRYABLE, StagedOutput, TaskRecord

@@ -6,9 +6,14 @@ from pathlib import Path
 from media_wrapper.domain.operation_policy import fail, validate_plan
 from media_wrapper.domain.operations import OperationPlan, ValidationCode
 
-__all__ = ['validate_output_name', 'validate_paths', 'validate_plan']
+__all__ = ['path_key', 'validate_output_name', 'validate_paths', 'validate_plan']
 
 _RESERVED_NAMES = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
+
+
+def path_key(path: Path) -> str:
+    # Also reject names that would collide on Windows while planning on Linux.
+    return str(path.resolve()).casefold()
 
 
 def validate_output_name(path: Path) -> None:

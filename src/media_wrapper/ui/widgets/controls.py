@@ -3,7 +3,6 @@ from typing import ClassVar
 
 from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtWidgets import (
-    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -14,7 +13,7 @@ from PySide6.QtWidgets import (
 from media_wrapper.i18n import t
 from media_wrapper.ui.theme import theme_colors
 from media_wrapper.ui.theme.icons import icon
-from media_wrapper.ui.theme.tokens import COLORS, PADDING, SPACING
+from media_wrapper.ui.theme.tokens import SPACING
 
 
 class PanelHeader(QWidget):
@@ -82,54 +81,6 @@ class ActionButton(QPushButton):
                 or event.type() == QEvent.Type.DynamicPropertyChange and event.propertyName() == b'variant')):
             self._refresh_icon()
         return result
-
-
-class StatusChip(QLabel):
-    SYMBOLS: ClassVar[dict[str, str]] = {'neutral': '●', 'success': '✓', 'error': '!', 'loading': '●'}
-
-    def __init__(self, text: str = 'Ready', state: str = 'neutral', parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setProperty('role', 'statusChip')
-        self.set_status(text, state)
-
-    def set_status(self, text: str, state: str = 'neutral') -> None:
-        if state not in self.SYMBOLS:
-            raise ValueError('Unsupported status presentation')
-        if self.property('state') == state and self.accessibleName() == text:
-            return
-        self.setProperty('state', state)
-        self.setText(f'{self.SYMBOLS[state]}  {text}')
-        self.setAccessibleName(text)
-        self.setToolTip(text)
-        self.style().unpolish(self)
-        self.style().polish(self)
-        self.update()
-
-
-class EmptyState(QFrame):
-    def __init__(self, title: str, description: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setProperty('role', 'emptyState')
-        self.setAccessibleName(title)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(PADDING * 2, PADDING * 2, PADDING * 2, PADDING * 2)
-        layout.setSpacing(SPACING)
-        illustration = QLabel()
-        illustration.setProperty('role', 'emptyIcon')
-        illustration.setPixmap(icon('upload', size=28, color=COLORS['secondary']).pixmap(28, 28))
-        illustration.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        heading = QLabel(title)
-        heading.setProperty('role', 'emptyTitle')
-        heading.setWordWrap(True)
-        body = QLabel(description)
-        body.setProperty('role', 'secondary')
-        body.setWordWrap(True)
-        heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        body.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(illustration)
-        layout.addWidget(heading)
-        layout.addWidget(body)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
 
 class FieldRow(QWidget):

@@ -4,8 +4,10 @@ import time
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from media_wrapper.application.batch_validation import fingerprint
 from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_task import OperationTask
+from media_wrapper.application.retry_service import prepare_retries
 from media_wrapper.application.task_queue import TaskQueue
 from media_wrapper.domain.operations import (
     OutputTarget,
@@ -23,6 +25,14 @@ def wait(app, predicate):
         time.sleep(.001)
     assert predicate()
 
+
+def retry(queue, record, binaries, *, cpu=False):
+    """Add a new attempt the way the window does."""
+    record.source_fingerprint = record.source_fingerprint or fingerprint(record.plan.media.path)
+    prepared = prepare_retries((record,), binaries, (), cpu=cpu)
+    assert not prepared.errors and len(prepared.plans) == 1
+    added, = queue.add_many(prepared.plans, binaries, fingerprints=prepared.fingerprints, recoveries=prepared.recoveries)
+    return added
 
 
 def test_verified_staged_remux(sample):
@@ -143,7 +153,7 @@ def test_retry_revalidates_finished_encode_without_rerunning_ffmpeg(sample, monk
     assert len(first.commands) == 1 and not plan.output.path.exists()
 
     monkeypatch.setattr(path, real_publish)
-    second = queue.retry(first.id)
+    second = retry(queue, first, binaries)
     queue.start()
     wait(app, lambda: not queue.running)
     assert second.status == TaskStatus.COMPLETED, second.log

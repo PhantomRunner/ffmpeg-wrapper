@@ -8,7 +8,11 @@ from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_service import prepare_operation
 from media_wrapper.domain.inspection import OperationCancelled
 from media_wrapper.domain.media import MediaFile
-from media_wrapper.domain.operations import OperationPlan, PlanValidationError, ValidationCode
+from media_wrapper.domain.operations import (
+    OperationPlan,
+    PlanValidationError,
+    ValidationCode,
+)
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
 from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
 from media_wrapper.infrastructure.ffmpeg.muxers import check_muxer, list_muxers

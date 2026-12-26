@@ -13,11 +13,10 @@ from media_wrapper.application.errors import (
     report_failure,
 )
 from media_wrapper.application.media_service import MediaService
-from media_wrapper.domain.remux import Container
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
 from media_wrapper.ui.workers import (
     DetectionWorker,
-    RemuxPreparationWorker,
+    ServiceWorker,
 )
 
 
@@ -79,17 +78,15 @@ def test_existing_application_error_is_not_wrapped_or_duplicated(caplog):
     assert caplog.records[0].exc_info[1] is error
 
 
-@pytest.mark.parametrize('kind', ['detect', 'prepare'])
+@pytest.mark.parametrize('kind', ['detect', 'service'])
 def test_worker_reports_unexpected_failure_once(kind, monkeypatch, caplog):
     def fail(*args, **kwargs):
         raise KeyError('unexpected adapter bug')
-    service = MediaService(Binaries(Path('ffmpeg'), Path('ffprobe'), 'test'))
     if kind == 'detect':
         monkeypatch.setattr('media_wrapper.ui.workers.detect_binaries', fail)
         worker = DetectionWorker('external', None)
     else:
-        monkeypatch.setattr(service, 'prepare_remux', fail)
-        worker = RemuxPreparationWorker(service, Path('in.mkv'), Path('out.mkv'), Container.MATROSKA)
+        worker = ServiceWorker(fail, 'Test')
     failures, successes = [], []
     worker.failed.connect(failures.append)
     worker.finished.connect(successes.append)

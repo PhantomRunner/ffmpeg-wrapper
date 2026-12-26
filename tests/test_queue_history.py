@@ -1,10 +1,9 @@
 from types import SimpleNamespace
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication
 
 from media_wrapper.application.task_queue import TaskQueue
 from media_wrapper.domain.tasks import TaskStatus
-from media_wrapper.ui.main_window import MainWindow
 
 
 def test_clear_history_keeps_active_pending_files_and_binary_references(sample):
@@ -32,41 +31,6 @@ def test_clear_history_keeps_active_pending_files_and_binary_references(sample):
     records[3].status = TaskStatus.COMPLETED
     assert queue.finished_history_ids() == ()
     queue.active = None
-    app.processEvents()
-
-
-def test_confirmation_snapshot_cancel_and_empty_state(sample, monkeypatch):
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(MainWindow, 'detect', lambda self: None)
-    window = MainWindow()
-    queue = window.model.queue
-    binaries, plan = sample
-    assert not window.queue_view.clear_history.isEnabled()
-    first = queue.add(plan, binaries)
-    first.status = TaskStatus.FAILED
-    second = queue.add(plan, binaries)
-    window.render_queue()
-    assert window.queue_view.clear_history.isEnabled()
-    monkeypatch.setattr(QMessageBox, 'question', lambda *a: QMessageBox.StandardButton.No)
-    window.clear_queue_history()
-    assert len(queue.records) == 2
-
-    def confirm(*args):
-        assert '1 finished' in args[2]
-        assert 'will not be deleted' in args[2]
-        second.status = TaskStatus.COMPLETED
-        return QMessageBox.StandardButton.Yes
-    monkeypatch.setattr(QMessageBox, 'question', confirm)
-    window.clear_queue_history()
-    assert queue.records == [second]
-    assert window.queue_view.history_summary.text() == '1 finished session entries'
-    monkeypatch.setattr(QMessageBox, 'question', lambda *a: QMessageBox.StandardButton.Yes)
-    window.clear_queue_history()
-    assert not queue.records
-    assert not window.queue_view.clear_history.isEnabled()
-    assert window.queue_view.task_model.rowCount() == 0
-    window.clear_queue_history()
-    window.close()
     app.processEvents()
 
 

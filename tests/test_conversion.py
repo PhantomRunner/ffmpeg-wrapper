@@ -24,7 +24,6 @@ from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskRecord, TaskStatus
 from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
 from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders, parse_encoders
-from media_wrapper.ui.encoding_view import EncodingView
 
 
 def test_encoder_list_parser():
@@ -58,20 +57,6 @@ def test_invalid_video_options(video_sample, profile):
     plan = conversion_plan(base.media, ConversionRequest(base.output.path, base.output.container, ((0, 'libx264'),)))
     with pytest.raises(PlanValidationError):
         CommandBuilder().build(base.media.path, replace(plan, streams=(StreamSelection(0, profile),)), frozenset({'libx264'}))
-
-
-def test_convert_form_explicit_track_choices(sample):
-    app = QApplication.instance() or QApplication([])
-    _, base = sample
-    view = EncodingView()
-    view.set_media(base.media, False)
-    assert view.request().tracks == ((0, 'aac'),)
-    view._encoders[0].setCurrentText('copy')
-    assert view.request().tracks == ((0, 'copy'),)
-    view.set_media(base.media, True)
-    assert not view.run_button.isEnabled()
-    view.deleteLater()
-    app.processEvents()
 
 
 @pytest.mark.parametrize('encoder', ['libx264', 'libx265'])
@@ -189,26 +174,6 @@ def test_target_size_invalid_inputs(video_sample, change):
         request = replace(request, target_size_bytes=1)
     with pytest.raises(PlanValidationError):
         apply_target_size(conversion_plan(base.media, request))
-
-
-def test_presets_are_editable_and_audio_only_is_explicit(video_sample):
-    app = QApplication.instance() or QApplication([])
-    _, plan = video_sample
-    view = EncodingView('Compress')
-    view.set_media(plan.media, False)
-    view.apply_preset()
-    assert view.request().tracks == ((0, 'libx264'), (1, 'aac'))
-    assert view.request().crf == 20
-    view.crf.setValue(25)
-    assert view.request().crf == 25
-    view.presets.setCurrentIndex(1)
-    view.apply_preset()
-    assert view.request().tracks[0][1] == 'libx265'
-    view.presets.setCurrentIndex(2)
-    view.apply_preset()
-    assert view.request().tracks == ((0, 'omit'), (1, 'aac'))
-    view.deleteLater()
-    app.processEvents()
 
 
 @pytest.mark.parametrize('encoder,mode', [('libx264', 'quality'), ('libx265', 'quality'), ('libx264', 'bitrate')])

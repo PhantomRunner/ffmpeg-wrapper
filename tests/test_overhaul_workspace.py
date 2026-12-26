@@ -2,12 +2,12 @@
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QInputDialog
+from PySide6.QtWidgets import QApplication, QInputDialog
 from test_flat_workbench import flat_window, wait  # noqa: F401 - shared pytest fixture
 
-from media_wrapper.domain.draft import EditScope
+from media_wrapper.domain.draft import DraftState, EditScope
 from media_wrapper.domain.tasks import TaskStatus
-from media_wrapper.ui.source_tree import SourceTreeModel
+from media_wrapper.ui.source_tree import SourceTree, SourceTreeModel
 
 
 def test_output_rows_queue_independently(flat_window, sample):  # noqa: F811
@@ -142,3 +142,30 @@ def test_save_preset_from_result_when_source_is_offline(flat_window, sample, mon
     assert saved.operation is frozen.operation
     assert saved.track_rules[0].action == 'copy'
     assert record.plan is frozen and len(window.draft.outputs) == 1
+
+
+def test_ten_thousand_sources_sort_filter_and_include_by_identity(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    draft = DraftState(multiple_outputs=True)
+    draft.add(tuple(tmp_path / f'{number:05}.mkv' for number in range(10000)))
+    view = SourceTree(draft)
+    view.model.inclusion_changed.connect(draft.include)
+    view.refresh()
+    assert view.proxy.rowCount() == 10000
+    view.proxy.sort(1, Qt.SortOrder.DescendingOrder)
+    index = view.proxy.index(0, 0)
+    item_id = index.data(SourceTreeModel.ID_ROLE)
+    assert draft.items[item_id].path.name == '09999.mkv'
+    view.proxy.setData(index, Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
+    assert not draft.items[item_id].included
+    view.table.selectRow(0)
+    assert view.selected_ids() == (item_id,)
+    view.search.setText('09999')
+    assert view.proxy.rowCount() == 1
+    assert view.proxy.index(0, 0).data(SourceTreeModel.ID_ROLE) == item_id
+    resets = []
+    view.model.modelReset.connect(lambda: resets.append(True))
+    view.refresh()
+    assert not resets
+    view.close()
+    app.processEvents()

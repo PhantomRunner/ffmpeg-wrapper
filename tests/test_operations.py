@@ -90,11 +90,10 @@ def test_convert_command_requires_availability(plan):
 
 
 def test_staging_keeps_final_separate_and_refuses_collisions(plan):
-    from media_wrapper.application.operation_service import (
-        prepare_command,
-        prepare_operation,
-    )
-    prepared, args = prepare_command(Path('ffmpeg'), plan)
+    from media_wrapper.application.operation_service import prepare_operation
+    from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
+    prepared = prepare_operation(plan)
+    args = CommandBuilder().build(Path('ffmpeg'), prepared)
     temporary = prepared.output.temporary_path
     assert temporary.parent == plan.output.path.parent
     assert temporary != plan.output.path
@@ -171,8 +170,9 @@ def test_real_minimal_convert_and_staged_remux(tmp_path):
     import subprocess
 
     from media_wrapper.application.media_service import MediaService
-    from media_wrapper.application.operation_service import prepare_command
+    from media_wrapper.application.operation_service import prepare_operation
     from media_wrapper.infrastructure.ffmpeg.binary_resolver import resolve
+    from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
     try:
         binaries = resolve()
     except (FileNotFoundError, RuntimeError) as error:
@@ -190,7 +190,8 @@ def test_real_minimal_convert_and_staged_remux(tmp_path):
         (MediaOperation.CONVERT, EncodingProfile('aac', 96000), Container.MP4, '.mp4', 'aac'),
     ]:
         plan = OperationPlan(operation, info, (StreamSelection(0, profile),), OutputTarget(tmp_path/('out'+suffix), container))
-        prepared, args = prepare_command(binaries.ffmpeg, plan, available_encoders=available)
+        prepared = prepare_operation(plan, available_encoders=available)
+        args = CommandBuilder().build(binaries.ffmpeg, prepared, available)
         subprocess.run(args, check=True, capture_output=True, timeout=15)
         assert not plan.output.path.exists()
         assert svc.inspect(prepared.output.execution_path).streams[0].codec == codec

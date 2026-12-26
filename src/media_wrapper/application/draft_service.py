@@ -4,19 +4,18 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event
 
-from media_wrapper.application.batch_service import path_key
 from media_wrapper.application.batch_validation import BatchValidation
 from media_wrapper.application.conversion_service import conversion_plan
 from media_wrapper.application.operation_service import (
     operation_warnings,
     prepare_operation,
 )
-from media_wrapper.application.operation_validation import path_identity, validate_output_name
-from media_wrapper.application.validation_preview import (
-    FileValidation,
-    ValidationCandidate,
-    blocked,
+from media_wrapper.application.operation_validation import (
+    path_identity,
+    path_key,
+    validate_output_name,
 )
+from media_wrapper.application.validation_preview import FileValidation, blocked
 from media_wrapper.domain.custom_options import parse_custom_options
 from media_wrapper.domain.draft import DraftOptions
 from media_wrapper.domain.inspection import OperationCancelled
@@ -148,9 +147,6 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
     for source in snapshot.inputs:
         operation = source.operation or snapshot.operation
         destination = destinations.get(source.id)
-        candidate = ValidationCandidate(source.path, destination,
-                                        source.options.request.container.value if source.options else '',
-                                        operation.value, lambda: None)
         try:
             if event.is_set():
                 raise OperationCancelled('Validation cancelled.')
@@ -176,7 +172,6 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
                 raise PlanValidationError(ValidationCode.OUTPUT,
                                           'Output collides with a source, queued destination, existing file or another draft output. Choose a name or enable auto-numbering.')
             allocated.add(key)
-            candidate = replace(candidate, destination=destination)
             request = replace(source.options.request, destination=destination)
             media, fingerprint = batch.inspect(source.path, source.fingerprint)
             if any(stream.index is None for stream in media.streams):
@@ -218,5 +213,6 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
         except OperationCancelled:
             raise
         except Exception as error:  # noqa: BLE001 - per-source isolation is intentional
-            results.append(PreparedItem(source, blocked(candidate, error)))
+            container = source.options.request.container.value if source.options else ''
+            results.append(PreparedItem(source, blocked(source.path, destination, container, operation.value, error)))
     return PreparedDraft(snapshot, tuple(results))

@@ -2,9 +2,7 @@
 from dataclasses import replace
 from fractions import Fraction
 
-from media_wrapper.application.batch_validation import BatchValidation
 from media_wrapper.application.hardware_selection import select_hardware
-from media_wrapper.application.operation_service import prepare_operation
 from media_wrapper.domain.capabilities import CapabilityReport
 from media_wrapper.domain.conversion import ConversionRequest
 from media_wrapper.domain.custom_options import parse_custom_options
@@ -20,8 +18,6 @@ from media_wrapper.domain.operations import (
     StreamSelection,
 )
 from media_wrapper.domain.target_size import size_limit
-from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
-from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
 
 
 def profile_for_stream(request: ConversionRequest, stream: MediaStream, encoder: str) -> EncodingProfile:
@@ -106,18 +102,3 @@ def conversion_plan(media: MediaFile, request: ConversionRequest, report: Capabi
         custom_options=parse_custom_options(request.custom_arguments), deep_verify=request.deep_verify,
     )
     return select_hardware(plan, report, request.hardware_mode, request.gpu_encoder)
-
-
-def preview_conversion(binaries: Binaries, plan: OperationPlan) -> list[list[str]]:
-    batch = BatchValidation(binaries)
-    media, _ = batch.inspect(plan.media.path)
-    plan = replace(plan, media=media)
-    available = batch.encoders_for(plan)
-    prepared = prepare_operation(plan, available_encoders=available)
-    prefix = prepared.output.execution_path.with_suffix('.passlog')
-    return CommandBuilder().build_passes(binaries.ffmpeg, prepared, available, prefix)
-
-
-def validate_queue_snapshot(binaries: Binaries, plan: OperationPlan) -> OperationPlan:
-    """Refresh and validate immutable intent without reserving or creating output."""
-    return BatchValidation(binaries).validate(plan)

@@ -6,6 +6,23 @@ def display(value: object | None) -> str:
     return 'unknown' if value is None else str(value)
 
 
+def duration_text(seconds: float | None) -> str:
+    if seconds is None:
+        return 'Unknown'
+    seconds = int(seconds)
+    return f'{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}'
+
+
+def size_text(size: float | None) -> str:
+    if size is None:
+        return 'Unknown'
+    for unit in ('B', 'KiB', 'MiB', 'GiB'):
+        if size < 1024:
+            return f'{size:.1f} {unit}'
+        size /= 1024
+    return f'{size:.1f} TiB'
+
+
 def stream_values(stream: MediaStream, media: MediaFile | None = None) -> tuple[str, ...]:
     frame_size = f'{stream.width} × {stream.height}' if stream.width and stream.height else 'unknown'
     rate = str(stream.frame_rate) if stream.frame_rate is not None else 'unknown'

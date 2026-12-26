@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: >-
           python -m pytest -q -o faulthandler_timeout=120
-          tests/test_flat_shell.py tests/test_flat_workbench.py tests/test_flat_accessibility.py tests/test_source_table.py tests/test_settings_inspector.py tests/test_persistent_history.py tests/test_named_presets.py tests/test_workbench_preferences.py tests/test_ui_theme.py tests/test_ux_remediation.py tests/test_encoding_workflows.py tests/test_release_workflows.py tests/test_overhaul_queue.py
+          tests/test_flat_shell.py tests/test_flat_workbench.py tests/test_flat_accessibility.py tests/test_workspace.py tests/test_settings_inspector.py tests/test_persistent_history.py tests/test_named_presets.py tests/test_workbench_preferences.py tests/test_ui_theme.py tests/test_ux_remediation.py tests/test_encoding_workflows.py tests/test_release_workflows.py tests/test_overhaul_queue.py
           2>&1 | tee -a pytest.log
       - name: Name the failed tests in the run summary
         if: failure()

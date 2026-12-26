@@ -107,7 +107,7 @@ def test_bundle_recipe_has_no_ffmpeg_collection():
     assert 'shell=True' not in (root / 'scripts/build_distribution.py').read_text()
 
 
-def test_installation_verifier_checks_real_operations_and_history_without_player(video_sample, tmp_path):
+def test_installation_verifier_checks_real_operations_and_history(video_sample, tmp_path):
     import json
     import subprocess
     import sys
@@ -123,7 +123,6 @@ def test_installation_verifier_checks_real_operations_and_history_without_player
     report = json.loads((destination / 'verification.json').read_text())
     assert report['tasks'] == ['Completed'] * 3
     assert report['outputs_verified'] and report['immutable_snapshots'] and report['history_persisted']
-    assert report['player_instantiated'] is False
 
 
 def test_windows_icon_holds_a_drawing_for_every_size(tmp_path):

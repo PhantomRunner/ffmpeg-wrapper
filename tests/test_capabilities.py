@@ -111,7 +111,7 @@ def test_cpu_gpu_auto_selection_requires_runtime_evidence(sample):
     plan = replace(plan, operation=MediaOperation.CONVERT,
                    media=replace(plan.media, streams=(MediaStream(0, 'video', 'h264'),)),
                    streams=(StreamSelection(0, EncodingProfile('libx264', bitrate=1000000)),))
-    build = BuildCapabilities(('test', 1, 1, 'v'), 'v', '', frozenset({'libx264','h264_nvenc'}), (), ())
+    build = BuildCapabilities(('test', 1, 1, 'v'), 'v', '', frozenset({'libx264', 'h264_nvenc'}), (), ())
     report = CapabilityReport(build, (EncoderCapability('h264_nvenc', True, EncoderStatus.LISTED),))
     assert select_hardware(plan, report, 'Auto').streams[0].profile.encoder == 'libx264'
     with pytest.raises(ValueError, match='runtime-tested'):
@@ -149,7 +149,7 @@ def test_failed_gpu_job_requires_explicit_cpu_retry(video_sample, monkeypatch):
     from dataclasses import replace
 
     from PySide6.QtWidgets import QApplication
-    from test_operation_task import wait
+    from test_operation_task import retry, wait
 
     from media_wrapper.application.conversion_service import (
         ConversionRequest,
@@ -177,7 +177,7 @@ def test_failed_gpu_job_requires_explicit_cpu_retry(video_sample, monkeypatch):
     wait(app, lambda: not queue.running)
     assert failed.status == TaskStatus.FAILED and not base.output.path.exists()
     assert len(queue.records) == 1 and 'driver initialization failed' in failed.log
-    cpu = queue.retry_cpu(failed.id)
+    cpu = retry(queue, failed, binaries, cpu=True)
     assert cpu.id != failed.id and cpu.plan.streams[0].profile.encoder == 'libx264'
     queue.start()
     wait(app, lambda: not queue.running)
@@ -227,20 +227,24 @@ def test_gpu_timeout_reports_unavailable(monkeypatch):
     assert result.status == EncoderStatus.UNAVAILABLE and '15' in result.detail
 
 
-def test_cpu_retry_retains_existing_partial(sample):
+def test_cpu_retry_retains_existing_partial(video_sample):
     from dataclasses import replace
 
+    import pytest
+    from test_operation_task import retry
+
     from media_wrapper.application.task_queue import TaskQueue
-    from media_wrapper.domain.media import MediaStream
     from media_wrapper.domain.operations import (
         EncodingProfile,
         MediaOperation,
         StreamSelection,
     )
     from media_wrapper.domain.tasks import TaskStatus
-    binaries, plan = sample
+    from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
+    binaries, plan = video_sample
+    if 'libx264' not in list_encoders(binaries.ffmpeg, Event()):
+        pytest.skip('CPU retry requires libx264')
     plan = replace(plan, operation=MediaOperation.CONVERT,
-                   media=replace(plan.media, streams=(MediaStream(0, 'video', 'h264'),)),
                    streams=(StreamSelection(0, EncodingProfile('h264_nvenc', bitrate=1000000)),))
     queue = TaskQueue()
     failed = queue.add(plan, binaries)
@@ -250,7 +254,7 @@ def test_cpu_retry_retains_existing_partial(sample):
     failed.partial_path = plan.output.path.with_name('original.partial.mkv')
     failed.partial_path.write_bytes(b'failed GPU attempt')
     failed.log = 'original diagnostics'
-    retried = queue.retry_cpu(failed.id)
+    retried = retry(queue, failed, binaries, cpu=True)
     assert failed.partial_path.read_bytes() == b'failed GPU attempt'
     assert failed.log == 'original diagnostics'
     assert retried.plan.output.temporary_path is None and retried.id != failed.id

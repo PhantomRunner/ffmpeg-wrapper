@@ -1,7 +1,7 @@
 from dataclasses import replace
 
 from PySide6.QtWidgets import QApplication
-from test_operation_task import wait
+from test_operation_task import retry, wait
 
 from media_wrapper.application.task_queue import TaskQueue
 from media_wrapper.domain.tasks import TaskStatus
@@ -23,7 +23,7 @@ def test_queue_failure_isolation_and_retry(sample):
     assert all(sum(s in (TaskStatus.RUNNING, TaskStatus.PREPARING) for s in states) <= 1 for states in seen)
     assert failed.error and completed.log
     plan.output.path.unlink()  # User resolves collision before retry.
-    retried = queue.retry(failed.id)
+    retried = retry(queue, failed, binaries)
     queue.start()
     wait(app, lambda: not queue.running)
     assert retried.status == TaskStatus.COMPLETED and retried.id != failed.id

@@ -1,9 +1,15 @@
 """Save intent and revalidate an entire imported queue before adding any jobs."""
 from pathlib import Path
 
-from media_wrapper.application.batch_service import path_key
-from media_wrapper.application.batch_validation import BatchValidation, Fingerprint, fingerprint
-from media_wrapper.application.operation_validation import validate_output_name
+from media_wrapper.application.batch_validation import (
+    BatchValidation,
+    Fingerprint,
+    fingerprint,
+)
+from media_wrapper.application.operation_validation import (
+    path_key,
+    validate_output_name,
+)
 from media_wrapper.domain.media import MediaFile
 from media_wrapper.domain.operations import OperationPlan
 from media_wrapper.domain.queue_document import (
@@ -33,10 +39,6 @@ def save_queue(path: Path, plans: tuple[OperationPlan, ...], *,
     queue_entries(payload)
     write_document(path, payload)
     return path
-
-
-def load_queue(path: Path, binaries: Binaries, reserved: tuple[Path, ...] = ()) -> tuple[OperationPlan, ...]:
-    return load_queue_snapshot(path, binaries, reserved)[0]
 
 
 def load_queue_snapshot(path: Path, binaries: Binaries, reserved: tuple[Path, ...] = ()) -> tuple[

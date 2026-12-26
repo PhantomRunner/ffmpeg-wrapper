@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from media_wrapper.domain.inspection import InspectionStatus
 from media_wrapper.i18n import t, tn
-from media_wrapper.ui.source_table import SourceModel, duration_text, size_text
+from media_wrapper.ui.inspection_presenter import duration_text, size_text
 
 _ROOT = QModelIndex()
 
@@ -40,8 +40,8 @@ class _Row:
 class SourceTreeModel(QAbstractItemModel):
     inclusion_changed = Signal(str, bool)
     HEADERS = ('Include', 'Source / output', 'Status')
-    ID_ROLE = SourceModel.ID_ROLE
-    SORT_ROLE = SourceModel.SORT_ROLE
+    ID_ROLE = Qt.ItemDataRole.UserRole + 10
+    SORT_ROLE = Qt.ItemDataRole.UserRole + 11
     SOURCE_ROLE = Qt.ItemDataRole.UserRole + 12
     OUTPUT_ROLE = Qt.ItemDataRole.UserRole + 13
 

@@ -27,12 +27,12 @@ from PySide6.QtWidgets import (
 from media_wrapper.domain.capabilities import GPU_ENCODERS
 from media_wrapper.domain.tasks import RETRYABLE, TERMINAL, TaskStatus
 from media_wrapper.i18n import t
+from media_wrapper.ui.inspection_presenter import duration_text
 from media_wrapper.ui.models.tasks import (
     ProgressDelegate,
     TaskModel,
     TaskStatusDelegate,
 )
-from media_wrapper.ui.source_table import duration_text
 from media_wrapper.ui.widgets.combo_box import ReadableComboBox
 from media_wrapper.ui.widgets.controls import ActionButton
 

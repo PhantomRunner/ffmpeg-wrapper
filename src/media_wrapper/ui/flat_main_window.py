@@ -34,7 +34,10 @@ from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskStatus
 from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
 from media_wrapper.i18n import language, resolve_language, t, tn
-from media_wrapper.infrastructure.ffmpeg.installer import linux_command, package_for_platform
+from media_wrapper.infrastructure.ffmpeg.installer import (
+    linux_command,
+    package_for_platform,
+)
 from media_wrapper.ui.draft_controller import DraftController
 from media_wrapper.ui.home_page import HomePage
 from media_wrapper.ui.home_session import HomeSession
@@ -42,11 +45,11 @@ from media_wrapper.ui.localize import localize
 from media_wrapper.ui.queue_page import TERMINAL, QueuePage
 from media_wrapper.ui.run_monitor import RunMonitor
 from media_wrapper.ui.settings_inspector import SettingsInspector
+from media_wrapper.ui.settings_view import SettingsView
 from media_wrapper.ui.shell import AppShell, WorkspaceLayout, WorkspaceToolbar
 from media_wrapper.ui.source_tree import SourceTree, SourceTreeModel
 from media_wrapper.ui.theme import apply_theme
 from media_wrapper.ui.theme.dialogs import DialogTheme, system_dialogs
-from media_wrapper.ui.views import SettingsView
 from media_wrapper.ui.widgets.combo_box import ReadableComboBox
 from media_wrapper.ui.widgets.controls import ActionButton, FieldRow
 from media_wrapper.ui.widgets.motion import set_motion
@@ -972,7 +975,10 @@ class MainWindow(QMainWindow):
             self.controller.queue.clear_history(ids)
 
     def exchange_queue(self, importing, *, selected_only=False):
-        from media_wrapper.application.queue_document_service import load_queue_snapshot, save_queue
+        from media_wrapper.application.queue_document_service import (
+            load_queue_snapshot,
+            save_queue,
+        )
 
         if importing and not self.binaries:
             self.show_notice('Detect FFmpeg first.')

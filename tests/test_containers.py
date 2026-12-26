@@ -10,6 +10,7 @@ from test_operation_task import wait
 from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_task import OperationTask
 from media_wrapper.domain.containers import CONTAINERS
+from media_wrapper.domain.conversion import ConversionRequest
 from media_wrapper.domain.draft import default_options
 from media_wrapper.domain.media import MediaChapter, MediaFile, MediaStream
 from media_wrapper.domain.operation_policy import validate_plan
@@ -22,6 +23,7 @@ from media_wrapper.domain.operations import (
     StreamSelection,
 )
 from media_wrapper.domain.preferences import Preferences
+from media_wrapper.domain.profile_document import parse_profile, profile_payload
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskRecord, TaskStatus
 from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
@@ -30,7 +32,6 @@ from media_wrapper.infrastructure.ffmpeg.muxers import (
     parse_muxers,
     require_muxer,
 )
-from media_wrapper.ui.output_paths import suggest_output_path
 
 
 def test_muxer_parser_and_missing_selected_build(monkeypatch):
@@ -92,7 +93,6 @@ def test_registry_validation_extensions_and_preferences(tmp_path, container, kin
     command = CommandBuilder().build(Path('/ffmpeg'), plan)
     assert command[-3:] == ['-f', spec.muxer, str(plan.output.path)]
     assert '-n' in command and command[command.index('-c') + 1] == 'copy'
-    assert suggest_output_path(str(tmp_path / 'out.mkv'), container).endswith(spec.extension)
     assert Preferences.from_dict(replace(Preferences(), container=container.value).to_dict()).container == container.value
     with pytest.raises(PlanValidationError, match='must use'):
         validate_plan(replace(plan, output=replace(plan.output, path=tmp_path / 'wrong.xyz')))
@@ -170,20 +170,7 @@ def test_real_remux_strips_metadata_and_preserves_selected_attachment(sample, tm
     assert dict(actual.tags) == {'filename': font.name, 'mimetype': 'application/x-truetype-font'}
 
 
-def test_registry_ui_and_profile_roundtrip(tmp_path):
-    from media_wrapper.domain.profile_document import parse_profile, profile_payload
-    from media_wrapper.ui.encoding_view import EncodingView
-    app = QApplication.instance() or QApplication([])
-    view = EncodingView()
-    media = MediaFile(tmp_path / 'input.mkv', streams=(MediaStream(0, 'audio', 'flac'),))
-    view.set_media(media, False)
-    view._encoders[0].setCurrentText('copy')
+def test_profile_roundtrip_in_every_container(tmp_path):
     for container, spec in CONTAINERS.items():
-        view.container.setCurrentIndex(view.container.findData(container.value))
-        request = view.request()
-        assert request.container is container and request.destination.suffix == spec.extension
-        restored = parse_profile(profile_payload(request), request.destination)
-        view.apply_request(restored)
-        assert view.request() == request
-    view.close()
-    app.processEvents()
+        request = ConversionRequest(tmp_path / f'out{spec.extension}', container, ((0, 'copy'),))
+        assert parse_profile(profile_payload(request), request.destination) == request

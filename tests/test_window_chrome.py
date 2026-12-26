@@ -1,19 +1,27 @@
-"""Custom chrome keeps window actions, resizing and modal choices functional."""
+"""Themed dialogs keep resizing, the keyboard and modal choices functional."""
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSettings, Qt, QTimer
 from PySide6.QtGui import QMouseEvent, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QFrame, QLabel, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QLabel,
+    QMessageBox,
+)
 
-from media_wrapper.ui.main_window import MainWindow
-from media_wrapper.ui.theme.tokens import COLORS
+from media_wrapper.ui.flat_main_window import MainWindow
+from media_wrapper.ui.theme import theme_colors
 
 
 @pytest.fixture
-def window(monkeypatch):
+def window(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(MainWindow, 'detect', lambda self: None)
-    shell = MainWindow()
+    layout = QSettings(str(tmp_path / 'layout.ini'), QSettings.Format.IniFormat)
+    shell = MainWindow(layout_settings=layout)
     shell.show()
     app.processEvents()
     yield shell
@@ -21,22 +29,12 @@ def window(monkeypatch):
     app.processEvents()
 
 
-def test_custom_chrome_maximizes_restores_and_closes(window):
-    header = window.workspace.title_bar
-    assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
-    QTest.mouseClick(header.maximize_button, Qt.MouseButton.LeftButton)
-    QApplication.processEvents()
-    assert window.isMaximized()
-    assert header.maximize_button.accessibleName() == 'Restore window'
-    QTest.mouseClick(header.maximize_button, Qt.MouseButton.LeftButton)
-    QApplication.processEvents()
-    assert not window.isMaximized()
-    assert header.maximize_button.accessibleName() == 'Maximize window'
-    QTest.mouseClick(header.close_button, Qt.MouseButton.LeftButton)
-    assert not window.isVisible()
-
-
 def test_resize_fallback_preserves_minimum_size(window, monkeypatch):
+    window = QDialog(window)
+    window.setMinimumSize(420, 320)
+    window.resize(640, 480)
+    window.show()
+    QApplication.processEvents()
     handle = window.windowHandle()
     monkeypatch.setattr(handle, 'startSystemResize', lambda edges: False)
     initial = window.size()
@@ -57,6 +55,7 @@ def test_resize_fallback_preserves_minimum_size(window, monkeypatch):
     QApplication.sendEvent(window, shrink)
     assert window.size() == window.minimumSize()
     QTest.mouseRelease(window, Qt.MouseButton.LeftButton)
+    window.close()
 
 
 def test_file_picker_is_themed_and_keeps_keyboard_cancel(window, tmp_path):
@@ -65,7 +64,7 @@ def test_file_picker_is_themed_and_keeps_keyboard_cancel(window, tmp_path):
     dialog.show()
     QApplication.processEvents()
     assert dialog.windowFlags() & Qt.WindowType.FramelessWindowHint
-    assert dialog.palette().color(QPalette.ColorRole.Window).name().upper() == COLORS['panel']
+    assert dialog.palette().color(QPalette.ColorRole.Window).name().upper() == theme_colors(dialog.property('themeResolved'))['panel'].upper()
     title = dialog.findChild(QLabel, 'studioDialogTitle')
     assert title.text() == 'Import media'
     dialog.setWindowTitle('Choose output')

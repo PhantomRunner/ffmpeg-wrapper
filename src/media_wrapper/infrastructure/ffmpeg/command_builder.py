@@ -12,7 +12,7 @@ from media_wrapper.domain.operation_policy import (
     video_pixel_format,
 )
 from media_wrapper.domain.operations import OperationPlan, PreservationPolicy
-from media_wrapper.domain.remux import Container, RemuxRequest
+from media_wrapper.domain.remux import Container
 
 
 def _output_args(container: Container, destination: Path, *, faststart: bool = True) -> list[str]:
@@ -28,22 +28,6 @@ def _output_args(container: Container, destination: Path, *, faststart: bool = T
         # Put the index first so browsers and messengers can play before the whole file arrives.
         args.extend(['-movflags', '+faststart'])
     return [*args, '-f', CONTAINERS[container].muxer, str(destination)]
-
-
-def build_remux_command(ffmpeg: Path, request: RemuxRequest) -> list[str]:
-    if not isinstance(request.container, Container):
-        raise TypeError('Unsupported container')
-    if not request.streams or any(s.index < 0 for s in request.streams):
-        raise ValueError('Select at least one valid stream')
-    if len({s.index for s in request.streams}) != len(request.streams):
-        raise ValueError('Duplicate stream selection')
-    if request.source.resolve() == request.destination.resolve():
-        raise ValueError('Source and destination must differ')
-    args = [str(ffmpeg), '-hide_banner', '-nostdin', '-n', '-i', str(request.source.absolute())]
-    for stream in request.streams:
-        args.extend(['-map', f'0:{stream.index}'])
-    args.extend(['-c', 'copy', *_output_args(request.container, request.destination.absolute())])
-    return args
 
 
 class CommandBuilder:

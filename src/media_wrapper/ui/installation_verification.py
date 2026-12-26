@@ -2,7 +2,7 @@
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 
-from PySide6.QtCore import QObject, QSettings, QTimer
+from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
@@ -81,8 +81,6 @@ def verify_installation(source: Path, directory: Path) -> int:
             'success': code == 0, 'detail': detail, 'tasks': [r.status.value for r in records],
             'outputs_verified': len(records) == 3 and all(r.result is not None for r in records),
             'immutable_snapshots': immutable,
-            'player_instantiated': any(child.metaObject().className() in ('QMediaPlayer', 'QVideoWidget')
-                                       or child.objectName() == 'playbackPanel' for child in window.findChildren(QObject)),
             'history_persisted': persisted,
         })
         app.exit(code)

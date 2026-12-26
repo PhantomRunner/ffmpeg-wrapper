@@ -47,6 +47,17 @@ def test_crash_reports_once():
     assert len(results) == 1 and not results[0][0]
 
 
+def test_program_that_cannot_start_reports_once(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    runner = ProcessRunner()
+    results = []
+    runner.finished.connect(lambda *r: results.append(r))
+    runner.start([str(tmp_path / 'missing-executable')])
+    wait(app, lambda: bool(results))
+    app.processEvents()
+    assert len(results) == 1 and not results[0][0]
+
+
 def test_error_output_excludes_progress_and_exit_summary():
     app = QApplication.instance() or QApplication([])
     runner = ProcessRunner()

@@ -1,17 +1,13 @@
 """M2 end-to-end inspection fixtures: audio, video, multiple tracks and errors."""
 import subprocess
 import threading
-import time
 from fractions import Fraction
 
 import pytest
-from PySide6.QtWidgets import QApplication
 
 from media_wrapper.application.errors import ApplicationError
 from media_wrapper.application.media_service import MediaService
-from media_wrapper.domain.inspection import InspectionStatus as Status
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import resolve
-from media_wrapper.ui.view_model import DesktopViewModel
 
 
 @pytest.fixture(scope='module')
@@ -74,29 +70,3 @@ def test_real_invalid_media_is_an_actionable_failure(media_samples, tmp_path):
         MediaService(binaries).inspect(bad, threading.Event())
     assert failure.value.__cause__ is not None
     assert bad.read_bytes() == b'not a media container'
-
-
-def test_actual_batch_failure_isolation_and_cached_selection(media_samples, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    binaries, files = media_samples
-    bad = tmp_path/'bad file'
-    bad.write_bytes(b'invalid')
-    model = DesktopViewModel()
-    model.state.binaries = binaries
-    model.add_files([files[0], bad, files[1], files[2]])
-    model.inspect_many(model.state.files)
-    deadline = time.monotonic() + 15
-    while model.state.busy and time.monotonic() < deadline:
-        app.processEvents()
-        time.sleep(.001)
-    assert not model.state.busy
-    assert [model.state.inspections[p].status for p in model.state.files] == [Status.COMPLETED, Status.FAILED, Status.COMPLETED, Status.COMPLETED]
-    model.select_file(files[2])
-    assert len(model.state.media.streams) == 4
-    model.select_streams((1, 3))
-    model.select_file(bad)
-    assert model.state.media is None and model.state.source is None
-    assert 'failed' in model.state.output.lower()
-    model.select_file(files[2])
-    assert model.state.selected_streams == (1, 3)
-    assert '3 completed, 1 failed' in model.state.inspection_summary

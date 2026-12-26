@@ -5,10 +5,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from media_wrapper.application.hardware_selection import cpu_retry_plan
 from media_wrapper.application.operation_task import OperationTask
 from media_wrapper.domain.operations import OperationPlan
-from media_wrapper.domain.tasks import RETRYABLE, TERMINAL, StagedOutput, TaskRecord, TaskStatus
+from media_wrapper.domain.tasks import (
+    TERMINAL,
+    StagedOutput,
+    TaskRecord,
+    TaskStatus,
+)
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
 from media_wrapper.infrastructure.queue_store import QueueStore
 
@@ -276,33 +280,3 @@ class TaskQueue(QObject):
             self._binaries.pop(task_id, None)
         self.changed.emit()
         return removed
-
-    def retry(self, task_id: str) -> TaskRecord:
-        record, binaries = self._retry_context(task_id)
-        recovery = record.recoverable_output
-        if recovery is not None and not recovery.plan.output.execution_path.is_file():
-            recovery = None
-        return self._retry_attempt(record, record.plan, binaries, recovery)
-
-    def retry_cpu(self, task_id: str) -> TaskRecord:
-        record, binaries = self._retry_context(task_id)
-        return self._retry_attempt(record, cpu_retry_plan(record.plan), binaries)
-
-    def _retry_attempt(self, record: TaskRecord, plan: OperationPlan, binaries: Binaries,
-                       recovery: StagedOutput | None = None) -> TaskRecord:
-        items = self.add_many((plan,), binaries, fingerprints={plan.media.path: record.source_fingerprint},
-                              recoveries={plan.output.path: recovery} if recovery is not None else None)
-        if not items:
-            raise OSError(self.persistence_error or 'The queue is closed.')
-        return items[0]
-
-    def _retry_context(self, task_id: str) -> tuple[TaskRecord, Binaries]:
-        record = next(r for r in self.records if r.id == task_id)
-        if record.status not in RETRYABLE:
-            raise ValueError('Only failed, cancelled or interrupted tasks can be retried')
-        binaries = self._binaries.get(record.id) or self._recovery_binaries
-        if binaries is None:
-            raise ValueError('Select a working FFmpeg installation before retrying this task.')
-        if self.persistence_error:
-            raise OSError(self.persistence_error)
-        return record, binaries
