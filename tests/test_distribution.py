@@ -124,3 +124,23 @@ def test_installation_verifier_checks_real_operations_and_history_without_player
     assert report['tasks'] == ['Completed'] * 3
     assert report['outputs_verified'] and report['immutable_snapshots'] and report['history_persisted']
     assert report['player_instantiated'] is False
+
+
+def test_windows_icon_holds_a_drawing_for_every_size(tmp_path):
+    from build_distribution import ICON_SIZES, write_windows_icon
+    from PySide6.QtGui import QImageReader
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    target = tmp_path / 'app.ico'
+    write_windows_icon(Path(__file__).resolve().parents[1] / 'src/media_wrapper/resources/icon.svg', target)
+    reader = QImageReader(str(target))
+    assert reader.imageCount() == len(ICON_SIZES)
+    for index, size in enumerate(ICON_SIZES):
+        assert reader.jumpToImage(index)
+        image = reader.read()
+        assert (image.width(), image.height()) == (size, size)
+        # Transparent corners, and the light flap on the left against the dark right side.
+        assert image.pixelColor(0, 0).alpha() < 128
+        flap, side = (image.pixelColor(int(size * x), size // 2) for x in (.3, .9))
+        assert flap.alpha() == side.alpha() == 255 and flap.lightness() > side.lightness() + 60
+    del app

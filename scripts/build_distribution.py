@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ from pathlib import Path
 from distribution_common import project_version, sha256
 
 ROOT = Path(__file__).resolve().parents[1]
+ICON_SIZES = 16, 20, 24, 32, 40, 48, 64, 128, 256
 
 
 def copy_qt_license_texts(destination: Path) -> None:
@@ -21,6 +23,27 @@ def copy_qt_license_texts(destination: Path) -> None:
         if sha256(source / name) != expected:
             raise ValueError(f'Vendored license checksum mismatch: {name}')
     shutil.copytree(source, destination)
+
+
+def write_windows_icon(source: Path, destination: Path) -> None:
+    """Draw every size that Windows shows, so that it never has to shrink the largest one."""
+    from PySide6.QtCore import QBuffer, QByteArray
+    from PySide6.QtGui import QIcon
+    icon, images = QIcon(str(source)), []
+    for size in ICON_SIZES:
+        data = QByteArray()
+        buffer = QBuffer(data)
+        buffer.open(QBuffer.OpenModeFlag.WriteOnly)
+        if not icon.pixmap(size, size).save(buffer, 'PNG' if size == 256 else 'ICO'):
+            raise SystemExit('Could not create executable icon')
+        # Qt writes one image per file: a 6-byte header, one 16-byte entry, then the bitmap.
+        images.append(data.data() if size == 256 else data.data()[22:])
+    offset = 6 + 16 * len(images)
+    entries = b''
+    for size, image in zip(ICON_SIZES, images, strict=True):
+        entries += struct.pack('<BBBBHHII', size % 256, size % 256, 0, 0, 1, 32, len(image), offset)
+        offset += len(image)
+    destination.write_bytes(struct.pack('<HHH', 0, 1, len(images)) + entries + b''.join(images))
 
 
 def check_environment() -> dict[str, str]:
@@ -65,12 +88,10 @@ def main() -> None:
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     os.environ.setdefault('PYTHONHASHSEED', '0')
     os.environ.setdefault('SOURCE_DATE_EPOCH', subprocess.run(['git', 'log', '-1', '--format=%ct'], cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip())
-    from PySide6.QtGui import QGuiApplication, QIcon
+    from PySide6.QtGui import QGuiApplication
     app = QGuiApplication.instance() or QGuiApplication([])
-    icon = QIcon(str(ROOT / 'src/media_wrapper/resources/icon.svg'))
     icon_path = work / 'media-wrapper.ico'
-    if not icon.pixmap(256, 256).save(str(icon_path)):
-        raise SystemExit('Could not create executable icon')
+    write_windows_icon(ROOT / 'src/media_wrapper/resources/icon.svg', icon_path)
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--clean', '--noconfirm',
                     '--distpath', str(output_dir), '--workpath', str(work / 'pyinstaller'),
                     str(ROOT / 'packaging/MediaWrapper.spec')], cwd=ROOT, check=True,
