@@ -41,3 +41,16 @@ def test_regular_ci_installs_the_pinned_verification_tools():
     workflow = yaml.load((root / '.github/workflows/tests.yml').read_text(), Loader=yaml.BaseLoader)
     assert any('packaging/test-requirements.txt' in step.get('run', '')
                for step in workflow['jobs']['test']['steps'])
+
+
+def test_run_summary_names_failures_and_stuck_threads(tmp_path, capsys):
+    from report_failures import main
+    (tmp_path / 'reports').mkdir()
+    (tmp_path / 'reports/pytest.log').write_text(
+        '.....\nTimeout (0:02:00)!\nThread 0x01 (most recent call first):\n  File "worker.py", line 3 in run\n\n'
+        'E   ValueError: 50% done\nE   ValueError: 50% done\nFAILED tests/test_a.py::test_one - ValueError\n', encoding='utf-8')
+    (tmp_path / 'reports/build.log').write_text('everything is fine\n', encoding='utf-8')
+    main([str(tmp_path / 'reports'), str(tmp_path / 'missing.log')])
+    assert capsys.readouterr().out == (
+        '::error title=pytest.log::FAILED tests/test_a.py::test_one - ValueError%0AE   ValueError: 50%25 done%0A'
+        'Timeout (0:02:00)!%0AThread 0x01 (most recent call first):%0A  File "worker.py", line 3 in run\n')

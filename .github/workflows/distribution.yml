@@ -17,10 +17,7 @@ jobs:
         run: ./build.sh --output-dir dist/linux-x86_64
       - name: Name the failed tests in the run summary
         if: failure()
-        run: |
-          logs() { grep -rhE "$1" dist/linux-x86_64/reports --include='*.log' | awk '!seen[$0]++' | cut -c1-220 | head -n "$2"; }
-          { logs '^(FAILED|ERROR) ' 25; logs '^(E +)?[A-Za-z_.]*(Error|Exception)\b' 15; } |
-            sed 's/%/%25/g' | awk 'BEGIN { printf "::error::" } { printf "%s%%0A", $0 } END { print "" }'
+        run: python3 scripts/report_failures.py dist/linux-x86_64/reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:

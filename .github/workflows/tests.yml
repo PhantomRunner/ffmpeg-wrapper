@@ -29,8 +29,20 @@ jobs:
         run: python -c "from media_wrapper.infrastructure.ffmpeg.binary_resolver import resolve; print(resolve())"
       - run: python -m pip check
       - run: python -m ruff check .
-      - run: python -m pytest -q
+      - name: Run the tests
+        # A stuck test shows what every thread is doing after two minutes and ends with the step.
+        timeout-minutes: 15
+        shell: bash
+        run: python -m pytest -q -o faulthandler_timeout=120 2>&1 | tee pytest.log
       - name: Flat workbench high-DPI regressions
         env:
           QT_SCALE_FACTOR: '2'
-        run: python -m pytest -q tests/test_flat_shell.py tests/test_flat_workbench.py tests/test_flat_accessibility.py tests/test_source_table.py tests/test_settings_inspector.py tests/test_persistent_history.py tests/test_named_presets.py tests/test_workbench_preferences.py tests/test_ui_theme.py tests/test_ux_remediation.py tests/test_encoding_workflows.py tests/test_release_workflows.py tests/test_overhaul_queue.py
+        timeout-minutes: 10
+        shell: bash
+        run: >-
+          python -m pytest -q -o faulthandler_timeout=120
+          tests/test_flat_shell.py tests/test_flat_workbench.py tests/test_flat_accessibility.py tests/test_source_table.py tests/test_settings_inspector.py tests/test_persistent_history.py tests/test_named_presets.py tests/test_workbench_preferences.py tests/test_ui_theme.py tests/test_ux_remediation.py tests/test_encoding_workflows.py tests/test_release_workflows.py tests/test_overhaul_queue.py
+          2>&1 | tee -a pytest.log
+      - name: Name the failed tests in the run summary
+        if: failure()
+        run: python scripts/report_failures.py pytest.log
