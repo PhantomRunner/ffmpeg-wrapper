@@ -1,10 +1,28 @@
+<img src="src/media_wrapper/resources/icon.svg" width="96" align="right" alt="">
+
 # MediaWrapper 3.0.0
 
-A desktop program that makes recordings smaller, prepares them for editing and
-converts them with FFmpeg on Windows and Linux x86-64. No knowledge of codecs is
-needed. The interface is available in English and Russian. This is a release
-candidate. See the [release notes and audit](RELEASE-3.0.0.md) and
-[build guide](BUILD-QUICKSTART.md).
+A desktop program for Windows and Linux that makes recordings smaller, prepares
+them for editing and fits them into a chat. It runs FFmpeg for you, so no
+knowledge of codecs is needed. The interface is in English and Russian.
+
+![Home screen with three recordings and the list of goals](.github/images/home.png)
+
+## Download
+
+Get the packages on the [Releases page](https://github.com/PhantomRunner/ffmpeg-wrapper/releases).
+
+| System | File | How to start |
+| --- | --- | --- |
+| Windows 10/11 x64 | `…-setup.exe` | Installs for the current user, no administrator rights |
+| Windows 10/11 x64 | `….zip` | Extract the whole folder, run `MediaWrapper.exe` |
+| Linux x86-64 | `….AppImage` | `chmod +x`, then run. Needs FUSE 2 (`fuse2` on Arch) |
+| Linux x86-64 | `….tar.gz` | Extract the whole folder, run `MediaWrapper` |
+
+The packages are not signed, so Windows may show a SmartScreen warning. Compare
+the file with `SHA256SUMS.txt` from the same release. Version 3.0.0 is a
+pre-release: see [what is new and what is not tested yet](RELEASE-3.0.0.md)
+(in Russian).
 
 ## Start here
 
@@ -23,6 +41,8 @@ candidate. See the [release notes and audit](RELEASE-3.0.0.md) and
 Original files are never changed and existing files are never replaced. Each
 result is checked with FFprobe before it gets its final name. **Cancel** removes
 the unfinished copy. If a job fails, its partial file is kept for inspection.
+
+![Finished run with the size of each result](.github/images/done.png)
 
 **FFmpeg:** if it is not found, the Home screen offers to download it on Windows
 (119 MB, compared with a fixed SHA-256 checksum) or shows the installation
@@ -183,4 +203,14 @@ For more options see [BUILD-QUICKSTART.md](BUILD-QUICKSTART.md),
 `./scripts/build_appimage.sh --help` and `python scripts/build_release.py --help`.
 The GitHub Actions **Tests** workflow covers Python 3.11 and 3.12 on Ubuntu and
 Windows. **Native distributions** checks Windows packages and exercises Linux
-packages on Debian 11 and Ubuntu 22.04. These workflows do not publish releases.
+packages on Debian 11 and Ubuntu 22.04.
+
+Pushing a tag such as `v3.0.0` runs the same checks and then publishes the
+packages as a pre-release with the text from `.github/release-notes/<tag>.md`. Nothing is
+published if a check fails.
+
+## License
+
+[MIT](LICENSE). The packages also contain Python, Qt and PySide6 under their own
+licenses, which are in the `licenses` folder. FFmpeg is a separate program with
+its own license and is not included.

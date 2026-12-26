@@ -96,7 +96,7 @@ def main() -> None:
                     '--distpath', str(output_dir), '--workpath', str(work / 'pyinstaller'),
                     str(ROOT / 'packaging/MediaWrapper.spec')], cwd=ROOT, check=True,
                    env=dict(os.environ, MEDIA_WRAPPER_BUILD_ICON=str(icon_path)))
-    for name in ('README.md', 'BUILD-QUICKSTART.md', 'RELEASE-3.0.0.md'):
+    for name in ('LICENSE', 'README.md', 'BUILD-QUICKSTART.md', 'RELEASE-3.0.0.md'):
         if (ROOT / name).is_file():
             shutil.copy2(ROOT / name, destination / name)
     shutil.copy2(icon_path, destination / 'media-wrapper.ico')
