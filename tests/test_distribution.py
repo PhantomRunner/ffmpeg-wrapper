@@ -1,5 +1,6 @@
 """Distribution contracts; native binary execution is scripts/verify_distribution.py."""
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -107,6 +108,15 @@ def test_bundle_recipe_has_no_ffmpeg_collection():
     assert 'shell=True' not in (root / 'scripts/build_distribution.py').read_text()
 
 
+def test_windows_build_takes_libraries_only_from_python_and_windows(monkeypatch, tmp_path):
+    import build_distribution
+    monkeypatch.setattr(build_distribution.sys, 'platform', 'win32')
+    monkeypatch.setenv('SYSTEMROOT', str(tmp_path / 'Windows'))
+    monkeypatch.setenv('PATH', str(tmp_path / 'Git/mingw64/bin'))
+    environment = build_distribution.build_environment(tmp_path / 'icon.ico')
+    assert 'mingw64' not in environment['PATH'] and environment['PATH'].startswith(str(Path(sys.base_prefix) / 'DLLs'))
+
+
 def test_installation_verifier_checks_real_operations_and_history(video_sample, tmp_path):
     import json
     import subprocess
@@ -123,6 +133,7 @@ def test_installation_verifier_checks_real_operations_and_history(video_sample, 
     report = json.loads((destination / 'verification.json').read_text())
     assert report['tasks'] == ['Completed'] * 3
     assert report['outputs_verified'] and report['immutable_snapshots'] and report['history_persisted']
+    assert report['secure_downloads']
 
 
 def test_windows_icon_holds_a_drawing_for_every_size(tmp_path):

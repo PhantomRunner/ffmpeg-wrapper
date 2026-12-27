@@ -154,7 +154,7 @@ def test_installer_lifecycle_checks_real_queue_database(tmp_path, monkeypatch, t
             for name in ('remux.mkv', 'convert.mp4', 'compress.mp4'):
                 (folder / name).write_bytes(b'processed fixture')
             report = {'success': True, 'outputs_verified': True, 'history_persisted': True, 'immutable_snapshots': True,
-                      'tasks': [TaskStatus.COMPLETED.value] * 3}
+                      'secure_downloads': True, 'tasks': [TaskStatus.COMPLETED.value] * 3}
             (folder / 'verification.json').write_text(json.dumps(report), encoding='utf-8')
         return subprocess.CompletedProcess(args, 0)
 

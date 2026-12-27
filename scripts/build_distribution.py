@@ -46,6 +46,16 @@ def write_windows_icon(source: Path, destination: Path) -> None:
     destination.write_bytes(struct.pack('<HHH', 0, 1, len(images)) + entries + b''.join(images))
 
 
+def build_environment(icon: Path) -> dict[str, str]:
+    environment = dict(os.environ, MEDIA_WRAPPER_BUILD_ICON=str(icon))
+    if sys.platform == 'win32':
+        # PyInstaller looks for libraries on PATH, where Git and other programs keep an
+        # OpenSSL of the same name that does not fit this Python.
+        python, windows = Path(sys.base_prefix), Path(os.environ['SYSTEMROOT'])
+        environment['PATH'] = os.pathsep.join(map(str, (python / 'DLLs', python, windows / 'System32', windows)))
+    return environment
+
+
 def check_environment() -> dict[str, str]:
     if sys.platform not in {'linux', 'win32'}:
         raise SystemExit('Only native Linux and Windows builds are supported')
@@ -95,7 +105,7 @@ def main() -> None:
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--clean', '--noconfirm',
                     '--distpath', str(output_dir), '--workpath', str(work / 'pyinstaller'),
                     str(ROOT / 'packaging/MediaWrapper.spec')], cwd=ROOT, check=True,
-                   env=dict(os.environ, MEDIA_WRAPPER_BUILD_ICON=str(icon_path)))
+                   env=build_environment(icon_path))
     for name in ('LICENSE', 'README.md', 'BUILD-QUICKSTART.md', 'RELEASE-3.0.0.md'):
         if (ROOT / name).is_file():
             shutil.copy2(ROOT / name, destination / name)

@@ -56,6 +56,7 @@ def verify(bundle: Path, appimage: Path | None = None, *, archive: Path | None =
             report = json.loads((output / 'verification.json').read_text())
             assert report['success'] and len(report['tasks']) == 3, report
             assert report['outputs_verified'] and report['immutable_snapshots'] and report['history_persisted'], report
+            assert report['secure_downloads'], report
             assert hashlib.sha256(source.read_bytes()).hexdigest() == digest
             assert (output / 'config/settings.json').is_file()
             # A fresh normal application must open even when processing helpers are absent.

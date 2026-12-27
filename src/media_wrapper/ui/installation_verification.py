@@ -12,6 +12,7 @@ from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskStatus
 from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
 from media_wrapper.infrastructure.app_paths import AppPaths
+from media_wrapper.infrastructure.download import secure_context
 from media_wrapper.infrastructure.json_documents import write_document
 
 
@@ -77,11 +78,15 @@ def verify_installation(source: Path, directory: Path) -> int:
                 detail = str(error)
             if not persisted:
                 code = 5
+        try:
+            downloads = bool(secure_context())
+        except (ImportError, OSError) as error:  # The package holds an unsuitable OpenSSL.
+            downloads, code, detail = False, code or 6, detail or str(error)
         write_document(directory / 'verification.json', {
             'success': code == 0, 'detail': detail, 'tasks': [r.status.value for r in records],
             'outputs_verified': len(records) == 3 and all(r.result is not None for r in records),
             'immutable_snapshots': immutable,
-            'history_persisted': persisted,
+            'history_persisted': persisted, 'secure_downloads': downloads,
         })
         app.exit(code)
 
