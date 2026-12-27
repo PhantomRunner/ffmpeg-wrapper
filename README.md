@@ -1,6 +1,6 @@
 <img src="src/media_wrapper/resources/icon.svg" width="96" align="right" alt="">
 
-# MediaWrapper 3.0.0
+# MediaWrapper
 
 A desktop program for Windows and Linux that makes recordings smaller, prepares
 them for editing and fits them into a chat. It runs FFmpeg for you, so no
@@ -20,9 +20,8 @@ Get the packages on the [Releases page](https://github.com/PhantomRunner/ffmpeg-
 | Linux x86-64 | `….tar.gz` | Extract the whole folder, run `MediaWrapper` |
 
 The packages are not signed, so Windows may show a SmartScreen warning. Compare
-the file with `SHA256SUMS.txt` from the same release. Version 3.0.0 is a
-pre-release: see [what is new and what is not tested yet](RELEASE-3.0.0.md)
-(in Russian).
+the file with `SHA256SUMS.txt` from the same release. See the
+[list of changes](CHANGELOG.md) (in Russian).
 
 **Updates:** the installed Windows program and the AppImage update themselves.
 They ask GitHub for the latest version once a day, download it in the background,
