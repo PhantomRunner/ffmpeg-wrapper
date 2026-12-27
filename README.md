@@ -209,9 +209,16 @@ The GitHub Actions **Tests** workflow covers Python 3.11 and 3.12 on Ubuntu and
 Windows. **Native distributions** checks Windows packages and exercises Linux
 packages on Debian 11 and Ubuntu 22.04.
 
-Pushing a tag such as `v3.0.0` runs the same checks and then publishes the
-packages as a pre-release with the text from `.github/release-notes/<tag>.md`. Nothing is
-published if a check fails.
+## Publish a version
+
+1. Change `version` in `pyproject.toml`, for example to `3.2.0`.
+2. Describe it in `CHANGELOG.md` and `.github/release-notes/v3.2.0.md`.
+3. Merge into `main`.
+
+**Native distributions** then builds and checks the packages and publishes the
+release with its tag. Nothing is published if a check fails or if the version
+already has a release. Installed programs update to it within a day. A version
+such as `3.2.0rc1` becomes a pre-release, which is not offered as an update.
 
 ## License
 

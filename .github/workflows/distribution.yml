@@ -81,11 +81,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   release:
-    # Only a version tag publishes, and only after both platforms passed every check.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Runs after both platforms passed every check. Publishes only a version that has no release yet.
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: [linux, windows]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -95,18 +98,8 @@ jobs:
           pattern: MediaWrapper-*-x86_64
           path: packages
           merge-multiple: true
-      - name: Check the version and the packages
-        run: |
-          grep -Fx "version = \"${GITHUB_REF_NAME#v}\"" pyproject.toml
-          cd packages
-          cat ./*.sha256 | tr -d '\r' > SHA256SUMS.txt
-          sha256sum -c SHA256SUMS.txt
-          test "$(wc -l < SHA256SUMS.txt)" -eq 4
-      - name: Publish the pre-release
+      - name: Publish the version from pyproject.toml unless it is already published
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease
-          --title "MediaWrapper ${GITHUB_REF_NAME#v}"
-          --notes-file ".github/release-notes/$GITHUB_REF_NAME.md"
-          packages/*.exe packages/*.zip packages/*.AppImage packages/*.tar.gz packages/SHA256SUMS.txt
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: python3 scripts/publish_release.py packages --commit "$GITHUB_SHA" --tag "$TAG"

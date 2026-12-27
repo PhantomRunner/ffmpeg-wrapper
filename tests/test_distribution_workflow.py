@@ -24,16 +24,17 @@ def test_distribution_workflow_uses_shared_native_commands_and_keeps_failure_rep
         assert 'success()' in uploads[1]['if']
 
 
-def test_only_a_version_tag_publishes_and_only_after_both_platforms_passed():
+def test_only_main_or_a_version_tag_publishes_and_only_after_both_platforms_passed():
     root = Path(__file__).resolve().parents[1]
     workflow = yaml.load((root / '.github/workflows/distribution.yml').read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
     assert workflow['permissions'] == {'contents': 'read'}
     assert [name for name, job in workflow['jobs'].items() if 'permissions' in job] == ['release']
     release = workflow['jobs']['release']
-    assert release['if'] == "startsWith(github.ref, 'refs/tags/v')"
+    assert release['if'] == ("github.event_name == 'push' && (github.ref == 'refs/heads/main' || "
+                             "startsWith(github.ref, 'refs/tags/v'))")
     assert release['needs'] == ['linux', 'windows']
-    command = release['steps'][-1]['run']
-    assert '--prerelease' in command and '.github/release-notes/$GITHUB_REF_NAME.md' in command
+    assert release['concurrency'] == {'group': 'release', 'cancel-in-progress': 'false'}
+    assert release['steps'][-1]['run'] == 'python3 scripts/publish_release.py packages --commit "$GITHUB_SHA" --tag "$TAG"'
 
 
 def test_regular_ci_installs_the_pinned_verification_tools():
