@@ -34,6 +34,10 @@ RestartApplications=no
 AppMutex=Local\MediaWrapper.FlatUI
 Uninstallable=yes
 
+[InstallDelete]
+; The libraries of the previous version. Everything in this folder comes from the installer.
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -56,3 +60,41 @@ Root: HKCU; Subkey: "Software\Classes\Applications\MediaWrapper.exe\SupportedTyp
 
 ; Do not add UninstallDelete: only installer-owned files may be removed.
 ; User preferences, history, presets, sources, partials and outputs remain intact.
+
+[Run]
+; The program updates itself: it starts this setup, exits and is opened again.
+Filename: "{app}\MediaWrapper.exe"; Flags: nowait; Check: IsUpdate
+
+[Code]
+function OpenProcess(Access: DWORD; Inherit: BOOL; ProcessId: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function UpdatedProcess: Integer;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:UPDATE|0}'), 0);
+end;
+
+function IsUpdate: Boolean;
+begin
+  Result := UpdatedProcess <> 0;
+end;
+
+function InitializeSetup: Boolean;
+var
+  Process: THandle;
+begin
+  Result := True;
+  if not IsUpdate then
+    Exit;
+  { Its files can be replaced only after the program has ended. }
+  Process := OpenProcess($00100000 { SYNCHRONIZE }, False, UpdatedProcess);
+  if Process <> 0 then
+  begin
+    WaitForSingleObject(Process, 30000);
+    CloseHandle(Process);
+  end;
+end;

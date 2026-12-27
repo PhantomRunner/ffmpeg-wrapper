@@ -46,6 +46,9 @@ def test_installer_preserves_user_data_and_never_forces_application_close(tmp_pa
     assert 'CloseApplications=no' in recipe and 'RestartApplications=no' in recipe
     assert 'AppMutex=' + MUTEX_NAME in recipe
     assert '[UninstallDelete]' not in recipe
+    # An update may remove only the folder that holds nothing but the previous libraries.
+    assert [line for line in recipe.splitlines() if line.startswith('Type:')] == [
+        'Type: filesandordirs; Name: "{app}\\_internal"']
     args = builder.compiler_arguments(tmp_path / 'ISCC.exe', tmp_path / 'payload with spaces',
                                       tmp_path / 'output dir', 'candidate', '0.1.0', tmp_path / 'app.ico')
     assert len(args) == 7 and '/DPayloadDir=' + str((tmp_path / 'payload with spaces').resolve()) in args
