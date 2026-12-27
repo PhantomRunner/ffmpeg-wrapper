@@ -392,13 +392,13 @@ def test_expert_switch_shows_the_editor_with_the_same_files(home, clip):
 
 
 def test_ffmpeg_is_downloaded_with_one_button(home, monkeypatch, tmp_path):
-    from media_wrapper.infrastructure.ffmpeg.installer import FFmpegPackage
+    from media_wrapper.infrastructure.download import Package
     from media_wrapper.ui.widgets.setup_card import SetupCard
     app, window = home
     used, calls = [], []
     monkeypatch.setattr(window, 'use_ffmpeg', lambda folder: used.append(folder))
     window.controller.binaries = None
-    package = FFmpegPackage('9.1', 'http://127.0.0.1:9/ffmpeg.zip', 119467219, '')
+    package = Package('9.1', 'http://127.0.0.1:9/ffmpeg.zip', 119467219, '')
     window.setup.package = package
     card = SetupCard(package, None)
     assert card.download.text() == 'Download FFmpeg (119 MB)' and not card.check.isVisibleTo(card)
@@ -414,7 +414,7 @@ def test_ffmpeg_is_downloaded_with_one_button(home, monkeypatch, tmp_path):
                 raise OperationCancelled
         return tools / 'bin'
 
-    monkeypatch.setattr('media_wrapper.infrastructure.ffmpeg.installer.install_ffmpeg', fake)
+    monkeypatch.setattr('media_wrapper.ui.flat_main_window.install_ffmpeg', fake)
     if window.setup.download is None:
         pytest.skip('This system installs FFmpeg with its package manager')
     window._detected_once = True

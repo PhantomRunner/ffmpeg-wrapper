@@ -10,6 +10,7 @@ from media_wrapper.application.binary_service import detect_binaries
 from media_wrapper.application.errors import report_failure
 from media_wrapper.application.inspection_batch import InspectionBatch
 from media_wrapper.domain.inspection import OperationCancelled
+from media_wrapper.infrastructure.download import DownloadError
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
 
 
@@ -71,15 +72,15 @@ class CapabilityWorker(QObject):
             self.failed.emit(report_failure('Capability scan', exc))
 
 
-class InstallWorker(QObject):
-    """Download FFmpeg; progress is reported once per percent, not once per block."""
+class DownloadWorker(QObject):
+    """Run ``action(event, progress)``; progress is reported once per percent, not once per block."""
     finished = Signal(object)
     failed = Signal(str)
     progress = Signal(object)
 
-    def __init__(self, tools_dir: Path, event: Event, package) -> None:
+    def __init__(self, operation: str, event: Event, action: 'Callable[[Event, Callable[[float], None]], Any]') -> None:
         super().__init__()
-        self.tools_dir, self.cancel_event, self.package = tools_dir, event, package
+        self.operation, self.cancel_event, self.action = operation, event, action
         self._percent = -1
 
     def _report(self, fraction: float) -> None:
@@ -90,15 +91,14 @@ class InstallWorker(QObject):
 
     @Slot()
     def run(self) -> None:
-        from media_wrapper.infrastructure.ffmpeg.installer import InstallError, install_ffmpeg
         try:
-            self.finished.emit(install_ffmpeg(self.tools_dir, self.cancel_event, self._report, self.package))
+            self.finished.emit(self.action(self.cancel_event, self._report))
         except OperationCancelled:
             self.failed.emit('')
-        except InstallError as error:
+        except DownloadError as error:
             self.failed.emit(str(error))
         except Exception as error:  # noqa: BLE001 - worker boundary
-            self.failed.emit(report_failure('FFmpeg download', error))
+            self.failed.emit(report_failure(self.operation, error))
 
 
 class ServiceWorker(QObject):

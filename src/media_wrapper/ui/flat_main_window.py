@@ -35,6 +35,7 @@ from media_wrapper.domain.tasks import TaskStatus
 from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
 from media_wrapper.i18n import language, resolve_language, t, tn
 from media_wrapper.infrastructure.ffmpeg.installer import (
+    install_ffmpeg,
     linux_command,
     package_for_platform,
 )
@@ -54,7 +55,7 @@ from media_wrapper.ui.widgets.combo_box import ReadableComboBox
 from media_wrapper.ui.widgets.controls import ActionButton, FieldRow
 from media_wrapper.ui.widgets.motion import set_motion
 from media_wrapper.ui.widgets.setup_card import SetupCard
-from media_wrapper.ui.workers import CapabilityWorker, InstallWorker
+from media_wrapper.ui.workers import CapabilityWorker, DownloadWorker
 
 
 def media_file_filter():
@@ -855,7 +856,9 @@ class MainWindow(QMainWindow):
         if 'install' in self.controller.calls or self.setup.package is None:
             return
         self.install_cancel = Event()
-        worker = InstallWorker(self.tools_dir, self.install_cancel, self.setup.package)
+        tools_dir, package = self.tools_dir, self.setup.package
+        worker = DownloadWorker('FFmpeg download', self.install_cancel,
+                                lambda event, progress: install_ffmpeg(tools_dir, event, progress, package))
         self.setup.show_progress(0)
         self.controller.launch('install', worker, self.ffmpeg_installed, lambda error: self.setup.show_idle(t(error) if error else ''))
 

@@ -9,10 +9,9 @@ from threading import Event
 import pytest
 
 from media_wrapper.domain.inspection import OperationCancelled
+from media_wrapper.infrastructure.download import DownloadError, Package
 from media_wrapper.infrastructure.ffmpeg.installer import (
     WINDOWS_PACKAGE,
-    FFmpegPackage,
-    InstallError,
     install_ffmpeg,
     linux_command,
 )
@@ -50,7 +49,7 @@ def serve():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
         digest = hashlib.sha256(declared or body).hexdigest()
-        return FFmpegPackage('9.1', f'http://127.0.0.1:{server.server_port}/ffmpeg.zip', len(body), digest)
+        return Package('9.1', f'http://127.0.0.1:{server.server_port}/ffmpeg.zip', len(body), digest)
 
     yield start
     for server in servers:
@@ -66,7 +65,7 @@ def test_install_verifies_unpacks_and_is_reused(tmp_path, serve):
     assert {path.relative_to(tools).as_posix() for path in tools.rglob('*') if path.is_file()} == {
         'ffmpeg-9.1/bin/ffmpeg.exe', 'ffmpeg-9.1/bin/ffprobe.exe', 'ffmpeg-9.1/LICENSE.txt'}
     assert seen == sorted(seen) and seen[-1] == 1
-    unreachable = FFmpegPackage('9.1', 'http://127.0.0.1:9/none', 1, '')
+    unreachable = Package('9.1', 'http://127.0.0.1:9/none', 1, '')
     assert install_ffmpeg(tools, Event(), package=unreachable) == folder
 
 
@@ -75,7 +74,7 @@ def test_install_verifies_unpacks_and_is_reused(tmp_path, serve):
     (archive(ROOT + 'bin/ffmpeg.exe'), {}, 'does not contain'), (b'not an archive', {}, 'damaged'),
 ], ids=['checksum', 'interrupted', 'incomplete', 'damaged'])
 def test_bad_download_leaves_nothing_behind(tmp_path, serve, body, options, message):
-    with pytest.raises(InstallError, match=message):
+    with pytest.raises(DownloadError, match=message):
         install_ffmpeg(tmp_path, Event(), package=serve(body, **options))
     assert not list(tmp_path.iterdir())
 
@@ -84,8 +83,8 @@ def test_cancelling_and_missing_network_are_reported(tmp_path, serve):
     event = Event()
     with pytest.raises(OperationCancelled):
         install_ffmpeg(tmp_path, event, lambda _fraction: event.set(), serve(GOOD * 1 + b'\0' * 600_000))
-    with pytest.raises(InstallError, match='internet'):
-        install_ffmpeg(tmp_path, Event(), package=FFmpegPackage('9.1', 'http://127.0.0.1:9/none', 1, ''))
+    with pytest.raises(DownloadError, match='internet'):
+        install_ffmpeg(tmp_path, Event(), package=Package('9.1', 'http://127.0.0.1:9/none', 1, ''))
     assert not list(tmp_path.iterdir())
 
 
