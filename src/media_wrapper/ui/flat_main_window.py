@@ -51,6 +51,7 @@ from media_wrapper.ui.shell import AppShell, WorkspaceLayout, WorkspaceToolbar
 from media_wrapper.ui.source_tree import SourceTree, SourceTreeModel
 from media_wrapper.ui.theme import apply_theme
 from media_wrapper.ui.theme.dialogs import DialogTheme, system_dialogs
+from media_wrapper.ui.updates import Updates, UpdateBar, UpdateSettings
 from media_wrapper.ui.widgets.combo_box import ReadableComboBox
 from media_wrapper.ui.widgets.controls import ActionButton, FieldRow
 from media_wrapper.ui.widgets.motion import set_motion
@@ -66,7 +67,8 @@ def media_file_filter():
 
 class MainWindow(QMainWindow):
     def __init__(self, diagnostic_status='', settings_service=None, layout_settings: QSettings | None = None,
-                 history_repository=None, preset_repository=None, queue_storage=None, tools_dir=None):
+                 history_repository=None, preset_repository=None, queue_storage=None, tools_dir=None,
+                 installation=None, updates_dir=None):
         super().__init__()
         self.setWindowTitle('MediaWrapper')
         self.setMinimumSize(760, 600)
@@ -90,6 +92,9 @@ class MainWindow(QMainWindow):
                                     'auto_number': getattr(preferences, 'auto_number', False)}
         self.run_monitor = RunMonitor(self, self.controller.queue)
         self.tools_dir, self.install_cancel = tools_dir, Event()
+        self.updates = Updates(self.controller, installation, updates_dir, getattr(preferences, 'auto_update', True), self)
+        self.updates.restart_ready.connect(self.restart)
+        self.restart_command = None
         self._closing = self._detected_once = False
         self._exit_question = None
         self.model = self.controller
@@ -183,6 +188,8 @@ class MainWindow(QMainWindow):
         settings_scroll.setWidget(self.settings_view)
         self.home = self.build_home(preferences)
         self.shell = AppShell(self.workspace_page, self.queue_page, settings_scroll, results=True, home=self.home)
+        self.update_bar = UpdateBar(self.updates)
+        self.shell.layout().insertWidget(1, self.update_bar)
         self.shell.set_expert(getattr(preferences, 'expert', False))
         self.shell.page_changed.connect(lambda route: self.queue_page.set_results_mode(route == 'results'))
         self.setCentralWidget(self.shell)
@@ -297,7 +304,7 @@ class MainWindow(QMainWindow):
             elif page == 'settings':
                 self.render_settings()
             else:
-                self.queue_page.render(controller.queue, controller.busy)
+                self.queue_page.render(controller.queue, bool(controller.calls.keys() - {'update'}))
             self.status_label.setText(t('FFmpeg detected' if self.binaries else 'FFmpeg unavailable') +
                                       (t(' · Queue running') if controller.queue.running else ''))
         finally:
@@ -798,6 +805,8 @@ class MainWindow(QMainWindow):
         self.default_template.editingFinished.connect(self.defaults_changed)
         self.default_auto_number.toggled.connect(self.defaults_changed)
         self.settings_view.layout().insertWidget(3, box)
+        self.update_settings = UpdateSettings(self.updates)
+        self.settings_view.layout().insertWidget(4, self.update_settings)
 
     def build_home(self, preferences):
         """The simple screen shares the draft, the queue and the defaults with the editor."""
@@ -1194,6 +1203,7 @@ class MainWindow(QMainWindow):
                      'theme': self.theme_mode(), 'expert': self.shell.expert.isChecked(),
                      'language': self.language_picker.currentData(), 'motion': self.motion_picker.currentData(),
                      'gpu_tests': self.settings_view.test_gpu.isChecked(), 'goal': self.home_session.goal,
+                     'auto_update': self.updates.automatic,
                      'goal_options': dict(self.home_session.options),
                      'goal_used': getattr(self.preferences_loaded, 'goal_used', False) or bool(self.home_session.records)}
         return replace(self.preferences_loaded, log_level=self.settings_view.log_level.currentText(),
@@ -1225,6 +1235,11 @@ class MainWindow(QMainWindow):
         box.finished.connect(answered)
         box.open()
 
+    def restart(self, command):
+        """``main`` runs the command after this program has released its files."""
+        self.restart_command = command
+        self.close()
+
     def stop_and_close(self):
         self._closing = True
         queue = self.controller.queue
@@ -1248,6 +1263,7 @@ class MainWindow(QMainWindow):
             self.controller.cancel_import()
             self.capability_cancel.set()
             self.install_cancel.set()
+            self.updates.cancel.set()
             self.controller.validation_cancel.set()
             self.show_notice(t('Finishing background work, then closing…'))
             event.ignore()

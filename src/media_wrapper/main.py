@@ -4,11 +4,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QLibraryInfo, QSettings, Qt, QTimer, QTranslator
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from media_wrapper.application.settings_service import SettingsService
 from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
-from media_wrapper.i18n import language, resolve_language, set_language
+from media_wrapper.i18n import language, resolve_language, set_language, t
+from media_wrapper.infrastructure import updates
 from media_wrapper.infrastructure.app_paths import resolve_app_paths
 from media_wrapper.infrastructure.diagnostics import configure_logging
 from media_wrapper.infrastructure.history_repository import HistoryRepository
@@ -55,6 +56,8 @@ def main() -> int:
             app.installTranslator(translator)
         window = MainWindow(diagnostic_status=diagnostics.status, settings_service=settings,
                             tools_dir=paths.data_dir / 'ffmpeg' if paths else None,
+                            installation=updates.current_installation() if paths and not smoke_test else None,
+                            updates_dir=paths.data_dir / 'updates' if paths else None,
                             layout_settings=QSettings('MediaWrapper', 'Workspace'),
                             history_repository=HistoryRepository(paths.data_dir / 'history.json') if paths else None,
                             preset_repository=PresetRepository(paths.config_dir / 'presets.json') if paths else None,
@@ -75,11 +78,17 @@ def main() -> int:
                     return
                 app.exit(0 if window.binaries is not None else 2)
             QTimer.singleShot(25, finish_smoke)
-        return app.exec()
+        code = app.exec()
     finally:
         diagnostics.close()
         if guard:
             guard.close()
+    if window.restart_command:
+        try:
+            updates.restart(window.restart_command)
+        except OSError as error:
+            QMessageBox.critical(None, 'MediaWrapper', t('Could not install the update. ({reason})', reason=error))
+    return code
 
 
 if __name__ == "__main__":

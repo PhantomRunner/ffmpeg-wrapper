@@ -26,6 +26,7 @@ class WorkbenchPreferences(Preferences):
     language: str = 'system'
     motion: str = 'system'
     gpu_tests: bool = True
+    auto_update: bool = True
     goal: str = 'store'
     goal_used: bool = False
     goal_options: dict[str, str] = field(default_factory=default_options)
@@ -68,7 +69,7 @@ class WorkbenchPreferences(Preferences):
         for key in ('output_folder', 'gpu_device', 'naming_template'):
             if not isinstance(values[key], str) or '\x00' in values[key] or len(values[key]) > (256 if key == 'naming_template' else 32768):
                 raise ValueError(f'Invalid {key}')
-        for key in ('auto_number', 'remember_window', 'expert', 'gpu_tests', 'goal_used'):
+        for key in ('auto_number', 'remember_window', 'expert', 'gpu_tests', 'auto_update', 'goal_used'):
             if type(values[key]) is not bool:
                 raise ValueError(f'Invalid {key}')
         draft_output_name(values['naming_template'], Path('source.mkv'), operation, 1, '.mkv')

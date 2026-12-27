@@ -24,6 +24,11 @@ the file with `SHA256SUMS.txt` from the same release. Version 3.0.0 is a
 pre-release: see [what is new and what is not tested yet](RELEASE-3.0.0.md)
 (in Russian).
 
+**Updates:** the installed Windows program and the AppImage update themselves.
+They ask GitHub for the latest version once a day, download it in the background,
+compare its SHA-256 checksum and offer **Restart and update**. The other packages
+show a link to the new version. The check can be turned off in **Settings**.
+
 ## Start here
 
 1. Drop recordings or a folder onto the **Home** screen.

@@ -8,12 +8,15 @@ from pathlib import Path
 from threading import Event
 
 import pytest
+from test_flat_workbench import flat_window  # noqa: F401
+from test_operation_task import wait
 
 from media_wrapper.infrastructure import updates
 from media_wrapper.infrastructure.download import DownloadError, Package
 from media_wrapper.infrastructure.updates import (
     RELEASES,
     Installation,
+    Update,
     current_installation,
     download_update,
     find_update,
@@ -177,3 +180,79 @@ def test_kind_of_installation(tmp_path, monkeypatch):
     assert current_installation(str(program), {}) == Installation('3.1.0', 'installer', program.parent)
     info.write_text('{"version": "unknown"}', encoding='utf-8')
     assert current_installation(str(program), {}) is None
+
+
+@pytest.fixture
+def updating(flat_window, monkeypatch, tmp_path):  # noqa: F811
+    app, window = flat_window
+    monkeypatch.setattr('media_wrapper.ui.updates.find_update', lambda _installation: update)
+    monkeypatch.setattr('media_wrapper.ui.updates.download_update', lambda *_: file)
+    package = Package('3.2.0', '', len(CONTENT), DIGEST)
+    update, file = Update('3.2.0', package), tmp_path / SETUP
+    file.write_bytes(CONTENT)
+    window.updates.installation, window.updates.folder = installed(path=tmp_path / 'program'), tmp_path
+    return app, window, window.updates
+
+
+def test_update_waits_for_the_queue_and_restarts_after_the_window_closed(updating):
+    app, window, state = updating
+    assert not window.update_bar.isVisible()
+    state.check()
+    wait(app, lambda: state.state == 'ready')
+    bar = window.update_bar
+    assert bar.isVisible() and bar.install.isEnabled() and '3.2.0' in bar.label.text()
+    window.controller.queue.running = True
+    window.controller.changed.emit()
+    assert not bar.install.isEnabled() and bar.install.toolTip()
+    state.install()
+    assert state.state == 'ready'
+    window.controller.queue.running = False
+    window.controller.changed.emit()
+    bar.install.click()
+    wait(app, lambda: not window.isVisible())
+    assert window.restart_command[1] == '/SILENT' and not window.controller.busy
+
+
+def test_later_hides_the_bar_on_every_page(updating):
+    app, window, state = updating
+    state.check()
+    wait(app, lambda: state.state == 'ready')
+    window.update_bar.later.click()
+    for route in window.shell.routes:
+        window.shell.set_page(route)
+        assert not window.update_bar.isVisible()
+    assert state.state == 'ready' and window.restart_command is None
+
+
+def test_archive_users_get_a_link_and_failures_stay_in_the_settings(updating, monkeypatch):
+    app, window, state = updating
+    messages = list(window.messages)
+    monkeypatch.setattr('media_wrapper.ui.updates.find_update', lambda _installation: Update('3.2.0', None))
+    state.check()
+    wait(app, lambda: state.state == 'available')
+    assert window.update_bar.page.isVisible() and not window.update_bar.install.isVisible()
+
+    def fail(_installation):
+        raise DownloadError('Could not check for updates. (offline)')
+
+    monkeypatch.setattr('media_wrapper.ui.updates.find_update', fail)
+    state.check()
+    wait(app, lambda: state.state == 'failed')
+    assert not window.update_bar.isVisible() and window.messages == messages
+    assert 'offline' in window.update_settings.status.text() and window.update_settings.check.isEnabled()
+
+
+def test_automatic_checks_can_be_turned_off(updating):
+    _app, window, state = updating
+    state.set_automatic(True)
+    assert state.timer.isActive() and window.preferences().auto_update
+    window.update_settings.automatic.click()
+    assert not state.timer.isActive() and not window.preferences().auto_update
+
+
+def test_nothing_is_checked_when_running_from_source(flat_window):  # noqa: F811
+    _app, window = flat_window
+    window.updates.check()
+    assert window.updates.state == 'idle' and not window.updates.timer.isActive()
+    window.shell.set_page('settings')
+    assert not window.update_settings.isVisible()
