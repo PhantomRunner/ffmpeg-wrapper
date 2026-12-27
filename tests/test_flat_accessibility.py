@@ -65,6 +65,7 @@ def test_supported_window_widths_and_keyboard_navigation(flat_window):  # noqa: 
 
 def test_omitted_video_does_not_show_irrelevant_video_controls(flat_window, video_sample):  # noqa: F811
     app, window = flat_window
+    window.shell.set_page('workspace')
     window.controller.import_sources((video_sample[1].media.path,))
     wait(app, lambda: not window.controller.busy)
     window.set_operation(MediaOperation.COMPRESS)

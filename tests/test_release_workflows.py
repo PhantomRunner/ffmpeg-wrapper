@@ -81,6 +81,7 @@ def test_retries_keep_valid_fingerprint_for_shared_source(sample, tmp_path):
 
 def test_cancel_after_validation_finishes_cannot_start_jobs(flat_window, sample, monkeypatch):  # noqa: F811
     app, window = flat_window
+    window.shell.set_page('workspace')
     controller = window.controller
     controller.import_sources((sample[1].media.path,))
     wait(app, lambda: not controller.busy)

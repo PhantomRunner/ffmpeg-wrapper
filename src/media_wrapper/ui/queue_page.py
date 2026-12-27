@@ -4,7 +4,13 @@ from collections import Counter
 from dataclasses import asdict
 from itertools import pairwise
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import (
+    QItemSelection,
+    QItemSelectionModel,
+    QSortFilterProxyModel,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -160,7 +166,7 @@ class QueuePage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.buttons = {}
-        self._detail_record_id = None
+        self._shown = {}
         self._results_mode = False
         self._result_rows = ()
         self._queue = None
@@ -258,6 +264,7 @@ class QueuePage(QWidget):
         self.search.textChanged.connect(self._filter)
         self.filter.currentTextChanged.connect(self._filter)
         self.table.selectionModel().selectionChanged.connect(self.render_selection)
+        self.details.currentChanged.connect(self.render_details)
 
     def set_results_mode(self, enabled: bool):
         if self._results_mode == enabled:
@@ -378,34 +385,45 @@ class QueuePage(QWidget):
         self.buttons['open_file'].setEnabled(self.buttons['open'].isEnabled())
         self.buttons['log'].setEnabled(single is not None and single.log_path is not None and single.log_path.is_file())
 
-        self._render_results(selected)
-        if single is None:
-            for widget in (self.settings, self.commands, self.logs):
-                widget.setPlainText(t('Jobs selected: {count}.', count=len(selected)) if selected else
-                                    t('Select a job to inspect its settings, commands and logs.'))
+        self.render_details()
+
+    def render_details(self, *_):
+        """Fill only the tab in front: long logs and settings are expensive to lay out twice a second."""
+        selected, widget = self.selected_records(), self.details.currentWidget()
+        if widget is self.results:
+            self._render_results(selected)
             return
-        record = single
-        changed_selection = self._detail_record_id != record.id
-        self._detail_record_id = record.id
-        settings = json.dumps({'settings': asdict(record.plan), 'verified_result': asdict(record.result) if record.result else None,
+        record = selected[0] if len(selected) == 1 else None
+        if record is None:
+            text = (t('Jobs selected: {count}.', count=len(selected)) if selected else
+                    t('Select a job to inspect its settings, commands and logs.'))
+        elif widget is self.settings:
+            text = self._settings_text(record)
+        elif widget is self.commands:
+            text = json.dumps(record.commands or ((record.command,) if record.command else ()), ensure_ascii=False, indent=2)
+        else:
+            text = '\n'.join(filter(None, (record.error, record.failure_detail, record.log_error, record.log)))
+        shown = record.id if record else None
+        changed_selection = self._shown.get(widget) != shown
+        self._shown[widget] = shown
+        if widget.toPlainText() != text:
+            scrollbar = widget.verticalScrollBar()
+            position = scrollbar.value()
+            at_end = position == scrollbar.maximum()
+            widget.setPlainText(text)
+            if widget is self.logs and at_end:
+                scrollbar.setValue(scrollbar.maximum())
+            else:
+                scrollbar.setValue(0 if changed_selection else position)
+
+    @staticmethod
+    def _settings_text(record):
+        return json.dumps({'settings': asdict(record.plan), 'verified_result': asdict(record.result) if record.result else None,
                                'partial_output': str(record.partial_path) if record.partial_path and record.status in RETRYABLE else None,
                                'created_at': record.created_at,
                                'started_at': record.started_at, 'finished_at': record.finished_at,
                                'elapsed_seconds': record.elapsed, 'ffmpeg_build': record.binary_version},
                               default=str, ensure_ascii=False, indent=2)
-        commands = record.commands or ((record.command,) if record.command else ())
-        values = ((self.settings, settings), (self.commands, json.dumps(commands, ensure_ascii=False, indent=2)),
-                  (self.logs, '\n'.join(filter(None, (record.error, record.failure_detail, record.log_error, record.log)))))
-        for widget, text in values:
-            if widget.toPlainText() != text:
-                scrollbar = widget.verticalScrollBar()
-                at_end = scrollbar.value() == scrollbar.maximum()
-                position = scrollbar.value()
-                widget.setPlainText(text)
-                if widget is self.logs and at_end:
-                    scrollbar.setValue(scrollbar.maximum())
-                else:
-                    scrollbar.setValue(0 if changed_selection else position)
 
     def _render_results(self, selected):
         rows = tuple(result_values(record) for record in selected)

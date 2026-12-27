@@ -24,6 +24,7 @@ from media_wrapper.domain.goals import (
     main_video,
 )
 from media_wrapper.i18n import duration, file_size, number, t, tn
+from media_wrapper.ui.home_session import TODO
 from media_wrapper.ui.theme import theme_colors
 from media_wrapper.ui.theme.icons import icon
 from media_wrapper.ui.theme.tokens import PADDING, SPACING
@@ -530,9 +531,10 @@ class HomePage(QWidget):
         session = self.session
         self._recolor()
         busy = session.starting or session.running
-        self._refresh_files(busy)
+        states = {item.id: session.state(item) for item in session.files}
+        self._refresh_files(busy, states)
         self._refresh_choices(busy)
-        self._refresh_action(busy)
+        self._refresh_action(busy, states)
 
     def _recolor(self):
         theme = self.window().property('themeResolved')
@@ -542,7 +544,7 @@ class HomePage(QWidget):
             for row in self.rows.values():
                 row.recolor()
 
-    def _refresh_files(self, busy):
+    def _refresh_files(self, busy, states):
         files = self.session.files
         known = {item.id for item in files}
         for item_id in tuple(self.rows.keys() - known):
@@ -558,7 +560,7 @@ class HomePage(QWidget):
                 row.details.connect(self.details_requested)
                 self.row_layout.insertWidget(self.row_layout.count() - 1, row)
                 row.recolor()
-            row.show_state(item, self.session.state(item), self.session.goal, busy)
+            row.show_state(item, states[item.id], self.session.goal, busy)
         self.zone.setVisible(not files)
         self.listing.setVisible(bool(files))
         self.clear.setVisible(not busy)
@@ -619,9 +621,10 @@ class HomePage(QWidget):
             self.sound.changed.connect(lambda value: self.session.choose(audio_ordinal=int(value)))
             self.sound_slot.addWidget(self.sound)
 
-    def _refresh_action(self, busy):
+    def _refresh_action(self, busy, states):
         session = self.session
-        files, todo = session.files, session.todo()
+        files = session.files
+        todo = tuple(item for item in files if states[item.id].kind in TODO)
         records = session.records
         ended = bool(records) and not busy
         focused = self.window().focusWidget() is self.action  # also while another program is in front
@@ -630,8 +633,8 @@ class HomePage(QWidget):
             self.action.show_progress(t('Preparing…'), 0)
             secondary = t('Cancel')
         elif session.running:
-            finished = sum(session.state(item).kind in ('done', 'failed', 'cancelled') for item in files
-                           if any(record is session.state(item).record for record in records))
+            run = {record.id for record in records}
+            finished = sum(state.kind in ('done', 'failed', 'cancelled') and state.record.id in run for state in states.values())
             percent = number(int(session.fraction() * 100))
             text = t('Processing… {percent}%', percent=percent)
             if len(records) > 1:
@@ -651,16 +654,16 @@ class HomePage(QWidget):
             elif session.reading:
                 self.action.show_ready(t('Reading files…'), False)
             elif not todo:
-                if ended and not any(session.state(item).kind in ('failed', 'blocked') for item in files):
+                if ended and not any(state.kind in ('failed', 'blocked') for state in states.values()):
                     self.action.show_result(t('Done'))
                 else:
                     self.action.show_ready(self._verb(0), False)
             else:
-                space = session.missing_space()
+                space = session.missing_space(todo)
                 if space:
                     summary, tone = t('Not enough disk space: {needed} needed, {free} free.',
                                       needed=file_size(space[0]), free=file_size(space[1])), 'problem'
-                again = all(session.state(item).kind in ('failed', 'cancelled') for item in todo)
+                again = all(states[item.id].kind in ('failed', 'cancelled') for item in todo)
                 self.action.show_ready(tn('Try {n} file again', 'Try {n} files again', len(todo)) if again else self._verb(len(todo)),
                                        space is None)
             if session.message:

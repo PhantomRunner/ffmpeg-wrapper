@@ -13,11 +13,18 @@ from time import monotonic
 from PySide6.QtCore import QObject, Signal
 
 from media_wrapper.domain.failures import failure_reason
-from media_wrapper.domain.goals import GoalError, GoalPlan, apply_goal, audio_tracks, plan_goal
+from media_wrapper.domain.goals import (
+    GoalError,
+    GoalPlan,
+    apply_goal,
+    audio_tracks,
+    plan_goal,
+)
 from media_wrapper.domain.inspection import InspectionStatus
 from media_wrapper.domain.tasks import TERMINAL, TaskRecord, TaskStatus
 
 _ATTEMPTS = 3
+TODO = ('ready', 'problem', 'failed', 'cancelled')
 
 
 @dataclass(frozen=True)
@@ -131,7 +138,7 @@ class HomeSession(QObject):
 
     def todo(self):
         """Files the main button would process now; finished ones are not repeated."""
-        return tuple(item for item in self.files if self.state(item).kind in ('ready', 'problem', 'failed', 'cancelled'))
+        return tuple(item for item in self.files if self.state(item).kind in TODO)
 
     def remove(self, item_id):
         self.controller.draft.remove((item_id,))
@@ -150,10 +157,10 @@ class HomeSession(QObject):
                 del store[item_id]
         self._cpu_only &= known.keys()
 
-    def missing_space(self) -> tuple[int, int] | None:
+    def missing_space(self, todo) -> tuple[int, int] | None:
         """(needed, free) when the known sizes cannot fit into the chosen folder."""
         needed = {}
-        for item in self.todo():
+        for item in todo:
             folder = self.folder or str(item.path.parent)
             needed[folder] = needed.get(folder, 0) + (self.plan(item).estimated_bytes or 0)
         for folder, size in needed.items():

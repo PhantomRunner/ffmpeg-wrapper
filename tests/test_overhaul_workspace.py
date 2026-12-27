@@ -12,6 +12,7 @@ from media_wrapper.ui.source_tree import SourceTree, SourceTreeModel
 
 def test_output_rows_queue_independently(flat_window, sample):  # noqa: F811
     app, window = flat_window
+    window.shell.set_page('workspace')
     controller, draft = window.controller, window.draft
     source_path = sample[1].media.path
     controller.import_sources((source_path,))

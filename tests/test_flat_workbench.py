@@ -59,6 +59,7 @@ def test_real_three_operations_use_queue_and_allow_future_draft_edit(flat_window
 
 def test_scope_does_not_follow_table_selection_and_pages_hide_workspace_actions(flat_window, sample):
     app, window = flat_window
+    window.shell.set_page('workspace')
     window.controller.import_sources((sample[1].media.path,))
     wait(app, lambda: not window.controller.busy)
     window.render()
@@ -89,3 +90,30 @@ def test_settings_change_during_preparation_cannot_enqueue(flat_window, sample, 
     wait(app, lambda: not controller.busy)
     assert not controller.queue.records
     assert controller.preparation is None
+
+
+def test_only_the_page_in_front_is_refreshed_and_another_one_when_opened(flat_window, sample, monkeypatch):
+    app, window = flat_window
+    window.shell.set_page('home')
+    rendered = []
+    for name, target, method in (('home', window, 'render_home'), ('workspace', window, 'render_workspace'),
+                                 ('settings', window, 'render_settings'), ('queue', window.queue_page, 'render')):
+        original = getattr(target, method)
+        monkeypatch.setattr(target, method, lambda *args, name=name, original=original: (rendered.append(name), original(*args)))
+    window.render()
+    assert rendered == ['home']
+    record = window.controller.queue.add(sample[1], sample[0])
+    window.controller.changed.emit()
+    window.render()
+    assert set(rendered) == {'home'} and window.queue_page.model.rowCount() == 0
+    window.shell.set_page('queue')
+    assert window.queue_page.model.rowCount() == 1
+    # The same holds for the tabs with the details of a job.
+    page = window.queue_page
+    record.log = 'a message of FFmpeg'
+    window.render()
+    assert page.results.rowCount() == 1 and not page.logs.toPlainText()
+    page.details.setCurrentWidget(page.logs)
+    assert page.logs.toPlainText() == record.log
+    page.details.setCurrentWidget(page.settings)
+    assert 'verified_result' in page.settings.toPlainText()

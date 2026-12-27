@@ -258,6 +258,7 @@ class MainWindow(QMainWindow):
         self.shell.set_page(route)
         localize(self)
         self.render()
+        self.shell.page_changed.connect(lambda _route: self.render())
         if queue_storage and self.controller.queue.persistence_error:
             queue_error = self.controller.queue.persistence_error
             self.show_notice(f'{diagnostic_status} {queue_error}'.strip())
@@ -282,85 +283,98 @@ class MainWindow(QMainWindow):
             self.render_timer.start()
 
     def render(self):
+        """Refresh the page in front. Another page is refreshed when it is opened."""
         if self._rendering:
             return
         self._rendering = True
         try:
-            controller = self.controller
-            result = controller.preparation
-            valid = bool(result and result.snapshot.revision == self.draft.revision)
-            statuses = {item.source.id: 'Error: ' + item.validation.field if not item.validation.ready else
-                        'Warning' if item.validation.warnings else 'Ready' for item in result.items} if valid else {}
-            for output in self.draft.outputs.values():
-                options = output.options.get(output.operation)
-                if options and output.queued.get(output.operation) == options:
-                    statuses[output.id] = 'Added to queue'
-            self.sources.model.statuses = statuses
-            self.sources.refresh()
-            if not self.sources.row_ids() and self.draft.active_output_id and not self.sources.search.text():
-                self.sources.select_id(self.draft.active_output_id)
-            inspector_key = (self.draft.revision, self.draft.operation, self.draft.scope,
-                             self.draft.active_output_id, self.draft.selected_outputs,
-                             id(controller.capabilities), tuple(self.named_presets.items()))
-            if inspector_key != self._inspector_key:
-                self.inspector.render(self.draft, controller.capabilities, self.available_presets())
-                self._inspector_key = inspector_key
-            self.render_output_preview(result if valid else None)
-            included = [output for output in self.draft.outputs.values() if output.included]
-            source_ids = dict.fromkeys(output.source_id for output in included)
-            from media_wrapper.domain.inspection import InspectionStatus
-            included_sources = [self.draft.items[source_id] for source_id in source_ids]
-            probing = sum(bool(item.inspection and item.inspection.status == InspectionStatus.RUNNING) for item in included_sources)
-            waiting = sum(not item.inspection or item.inspection.status == InspectionStatus.PENDING for item in included_sources)
-            failed = sum(bool(item.inspection and item.inspection.status == InspectionStatus.FAILED) for item in included_sources)
-            if valid:
-                ready = len(result.ready)
-                warnings = sum(bool(i.validation.warnings) for i in result.ready)
-                self.validation_summary.setText(t('{ready} ready · {warnings} warnings · {errors} errors', ready=ready,
-                                                  warnings=warnings, errors=len(result.items) - ready))
+            controller, page = self.controller, self.shell.page
+            if page == 'home':
+                self.render_home()
+            elif page == 'workspace':
+                self.render_workspace()
+            elif page == 'settings':
+                self.render_settings()
             else:
-                details = [t('Outputs included: {count}', count=len(included))]
-                if probing or waiting or failed:
-                    details.extend(t(name, count=count) for count, name in
-                                   ((probing, '{count} probing'), (waiting, '{count} waiting'), (failed, '{count} failed probe')) if count)
-                self.validation_summary.setText(' · '.join(details))
-            preparing = 'prepare' in controller.calls
-            self.validate.setText('Cancel validation' if preparing else 'Validate')
-            for button in (self.validate, self.enqueue, self.start):
-                if button is self.validate and preparing:
-                    button.setEnabled(not controller.validation_cancel.is_set())
-                    button.setToolTip(t('Stop validation without adding jobs.'))
-                    continue
-                button.setEnabled(bool(included) and bool(self.binaries) and not preparing)
-                button.setToolTip(t('Include files and detect FFmpeg first.' if not included or not self.binaries else
-                                    'Validating…' if preparing else 'Validate current settings and resolve destinations.'))
-            self.review.setEnabled(valid and not preparing)
-            self.toolbar.remove.setEnabled(bool(self.sources.row_ids()))
-            self.add_version.setEnabled(bool(self.sources.current_source_id()))
-            self.source_details.setEnabled(bool(self.sources.current_source_id() or self.draft.inspector_source_id))
-            self.ffmpeg_setup.setVisible(not self.binaries and 'binaries' not in controller.calls)
-            self.cancel_probe.setVisible('probe' in controller.calls or 'import' in controller.calls)
-            self.import_status.setText(tn('{n} input file', '{n} input files', len(self.draft.items)) +
-                                       (t(' · Probing…') if 'probe' in controller.calls else ''))
-            self.queue_page.render(controller.queue, controller.busy)
-            self.render_home()
-            self.settings_view.status.setText(t(controller.status))
-            self.settings_view.scan_button.setEnabled(bool(self.binaries) and 'capabilities' not in controller.calls)
-            self.settings_view.cancel_scan.setEnabled('capabilities' in controller.calls)
-            report = controller.capabilities
-            if id(report) != self._capability_key:
-                self._capability_key = id(report)
-                text = t('Scan the selected build. Listed encoders are not assumed runtime usable.')
-                if report:
-                    text = report.build.version + '\n' + report.build.configuration
-                    text += f"\n\n{t('GPU encoders')}:\n" + '\n'.join(f'{c.name}: {t(c.status.value)}' + (f' — {c.detail}' if c.detail else '')
-                                                                         for c in report.gpu)
-                    text += f"\n\n{t('Build encoders')}: " + ', '.join(sorted(report.build.encoders))
-                self.settings_view.capabilities.setPlainText(text)
+                self.queue_page.render(controller.queue, controller.busy)
             self.status_label.setText(t('FFmpeg detected' if self.binaries else 'FFmpeg unavailable') +
                                       (t(' · Queue running') if controller.queue.running else ''))
         finally:
             self._rendering = False
+
+    def render_workspace(self):
+        controller = self.controller
+        result = controller.preparation
+        valid = bool(result and result.snapshot.revision == self.draft.revision)
+        statuses = {item.source.id: 'Error: ' + item.validation.field if not item.validation.ready else
+                    'Warning' if item.validation.warnings else 'Ready' for item in result.items} if valid else {}
+        for output in self.draft.outputs.values():
+            options = output.options.get(output.operation)
+            if options and output.queued.get(output.operation) == options:
+                statuses[output.id] = 'Added to queue'
+        self.sources.model.statuses = statuses
+        self.sources.refresh()
+        if not self.sources.row_ids() and self.draft.active_output_id and not self.sources.search.text():
+            self.sources.select_id(self.draft.active_output_id)
+        inspector_key = (self.draft.revision, self.draft.operation, self.draft.scope,
+                         self.draft.active_output_id, self.draft.selected_outputs,
+                         id(controller.capabilities), tuple(self.named_presets.items()))
+        if inspector_key != self._inspector_key:
+            self.inspector.render(self.draft, controller.capabilities, self.available_presets())
+            self._inspector_key = inspector_key
+        self.render_output_preview(result if valid else None)
+        included = [output for output in self.draft.outputs.values() if output.included]
+        source_ids = dict.fromkeys(output.source_id for output in included)
+        from media_wrapper.domain.inspection import InspectionStatus
+        included_sources = [self.draft.items[source_id] for source_id in source_ids]
+        probing = sum(bool(item.inspection and item.inspection.status == InspectionStatus.RUNNING) for item in included_sources)
+        waiting = sum(not item.inspection or item.inspection.status == InspectionStatus.PENDING for item in included_sources)
+        failed = sum(bool(item.inspection and item.inspection.status == InspectionStatus.FAILED) for item in included_sources)
+        if valid:
+            ready = len(result.ready)
+            warnings = sum(bool(i.validation.warnings) for i in result.ready)
+            self.validation_summary.setText(t('{ready} ready · {warnings} warnings · {errors} errors', ready=ready,
+                                              warnings=warnings, errors=len(result.items) - ready))
+        else:
+            details = [t('Outputs included: {count}', count=len(included))]
+            if probing or waiting or failed:
+                details.extend(t(name, count=count) for count, name in
+                               ((probing, '{count} probing'), (waiting, '{count} waiting'), (failed, '{count} failed probe')) if count)
+            self.validation_summary.setText(' · '.join(details))
+        preparing = 'prepare' in controller.calls
+        self.validate.setText('Cancel validation' if preparing else 'Validate')
+        for button in (self.validate, self.enqueue, self.start):
+            if button is self.validate and preparing:
+                button.setEnabled(not controller.validation_cancel.is_set())
+                button.setToolTip(t('Stop validation without adding jobs.'))
+                continue
+            button.setEnabled(bool(included) and bool(self.binaries) and not preparing)
+            button.setToolTip(t('Include files and detect FFmpeg first.' if not included or not self.binaries else
+                                'Validating…' if preparing else 'Validate current settings and resolve destinations.'))
+        self.review.setEnabled(valid and not preparing)
+        self.toolbar.remove.setEnabled(bool(self.sources.row_ids()))
+        self.add_version.setEnabled(bool(self.sources.current_source_id()))
+        self.source_details.setEnabled(bool(self.sources.current_source_id() or self.draft.inspector_source_id))
+        self.ffmpeg_setup.setVisible(not self.binaries and 'binaries' not in controller.calls)
+        self.cancel_probe.setVisible('probe' in controller.calls or 'import' in controller.calls)
+        self.import_status.setText(tn('{n} input file', '{n} input files', len(self.draft.items)) +
+                                   (t(' · Probing…') if 'probe' in controller.calls else ''))
+
+    def render_settings(self):
+        controller = self.controller
+        self.settings_view.status.setText(t(controller.status))
+        self.settings_view.scan_button.setEnabled(bool(self.binaries) and 'capabilities' not in controller.calls)
+        self.settings_view.cancel_scan.setEnabled('capabilities' in controller.calls)
+        report = controller.capabilities
+        if id(report) != self._capability_key:
+            self._capability_key = id(report)
+            text = t('Scan the selected build. Listed encoders are not assumed runtime usable.')
+            if report:
+                text = report.build.version + '\n' + report.build.configuration
+                text += f"\n\n{t('GPU encoders')}:\n" + '\n'.join(f'{c.name}: {t(c.status.value)}' + (f' — {c.detail}' if c.detail else '')
+                                                                     for c in report.gpu)
+                text += f"\n\n{t('Build encoders')}: " + ', '.join(sorted(report.build.encoders))
+            self.settings_view.capabilities.setPlainText(text)
 
     def render_output_preview(self, result):
         from media_wrapper.application.draft_service import (
