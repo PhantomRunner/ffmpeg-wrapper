@@ -1,4 +1,4 @@
-"""Native-window, three-page shell. Pages own their contextual actions."""
+"""Native-window shell with one page in front. Pages own their contextual actions."""
 from PySide6.QtCore import QByteArray, QSettings, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -18,8 +18,6 @@ from media_wrapper.ui.widgets.controls import ActionButton
 
 
 class WorkspaceToolbar(QFrame):
-    operation_changed = Signal(object)
-
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('workspaceToolbar')
@@ -31,20 +29,6 @@ class WorkspaceToolbar(QFrame):
         for button in (self.add_files, self.add_folder, self.remove):
             row.addWidget(button)
         row.addStretch()
-        self.operations = QButtonGroup(self)
-        self.operation_buttons = {}
-        for operation in (MediaOperation.REMUX, MediaOperation.COMPRESS, MediaOperation.CONVERT):
-            button = ActionButton(operation.value.title())
-            button.setCheckable(True)
-            self.operations.addButton(button)
-            self.operation_buttons[operation] = button
-            button.clicked.connect(lambda _checked=False, operation=operation:
-                                   self.operation_changed.emit(operation))
-            row.addWidget(button)
-        self.operation_buttons[MediaOperation.REMUX].setChecked(True)
-
-    def set_operation(self, operation):
-        self.operation_buttons[operation].setChecked(True)
 
 
 class AppShell(QWidget):

@@ -32,8 +32,8 @@ def _test_encoder(ffmpeg: Path, capability: EncoderCapability, event: Event, dev
 
 
 def scan_capabilities(ffmpeg: Path, event: Event, *, refresh: bool = False, test_gpu: bool = False,
-                      device: str | None = None, include_encoder_help: bool = True) -> CapabilityReport:
-    build = discover_build(ffmpeg, event, refresh=refresh, include_encoder_help=include_encoder_help)
+                      device: str | None = None) -> CapabilityReport:
+    build = discover_build(ffmpeg, event, refresh=refresh)
     gpu = tuple(EncoderCapability(name, name in build.encoders,
                                  EncoderStatus.LISTED if name in build.encoders else EncoderStatus.UNAVAILABLE,
                                  'Not runtime tested' if name in build.encoders else 'Not listed by this FFmpeg build')

@@ -10,7 +10,7 @@ class BuildCapabilities:
     configuration: str
     encoders: frozenset[str]
     hwaccels: tuple[str, ...]
-    encoder_help: tuple[tuple[str, str], ...]
+
 
 # Order is preference: a dedicated NVIDIA card before integrated graphics.
 GPU_ENCODERS = {

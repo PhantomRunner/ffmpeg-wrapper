@@ -115,9 +115,6 @@ class MainWindow(QMainWindow):
         workspace = QVBoxLayout(self.workspace_page)
         workspace.setContentsMargins(0, 0, 0, 0)
         self.toolbar = WorkspaceToolbar()
-        for button in self.toolbar.operation_buttons.values():
-            button.hide()
-        self.toolbar.set_operation(self.draft.operation)
         self.include_subfolders = QCheckBox('Include subfolders')
         self.include_subfolders.setChecked(True)
         self.toolbar.layout().insertWidget(2, self.include_subfolders)
@@ -144,7 +141,7 @@ class MainWindow(QMainWindow):
         workspace.addLayout(tools)
         self.sources = SourceTree(self.draft)
         self.toolbar.layout().insertWidget(4, self.sources.search, 1)
-        self.inspector = SettingsInspector(progressive=True)
+        self.inspector = SettingsInspector()
         self.splitter = QSplitter()
         self.splitter.addWidget(self.sources)
         self.splitter.addWidget(self.inspector)
@@ -158,12 +155,9 @@ class MainWindow(QMainWindow):
         self.validation_summary.setAccessibleName('Draft validation summary')
         row.addWidget(self.validation_summary, 1)
         self.review = ActionButton('Review issues')
-        self.command = ActionButton('View FFmpeg command')
         self.validate = ActionButton('Validate')
         for button in (self.review, self.validate):
             row.addWidget(button)
-        self.command.setParent(footer)
-        self.command.hide()
         self.enqueue = ActionButton('Add to queue')
         self.start = ActionButton('Start processing', primary=True)
         row.addWidget(self.enqueue)
@@ -206,7 +200,6 @@ class MainWindow(QMainWindow):
         self.toolbar.add_files.clicked.connect(self.choose_files)
         self.toolbar.add_folder.clicked.connect(self.choose_folder)
         self.toolbar.remove.clicked.connect(self.remove_selected)
-        self.toolbar.operation_changed.connect(self.set_operation)
         self.sources.files_dropped.connect(lambda paths: self.controller.import_sources(paths, recursive=self.include_subfolders.isChecked()))
         self.sources.model.inclusion_changed.connect(self.controller.include)
         self.sources.selection_changed.connect(self.select_sources)
@@ -226,7 +219,6 @@ class MainWindow(QMainWindow):
         self.inspector.save_preset.connect(self.save_preset)
         self.inspector.manage_presets.connect(self.manage_presets)
         self.review.clicked.connect(self.show_issues)
-        self.command.clicked.connect(lambda: self.controller.prepare('commands'))
         self.validate.clicked.connect(self.controller.validate_or_cancel)
         self.enqueue.clicked.connect(lambda: self.controller.prepare('enqueue'))
         self.start.clicked.connect(lambda: self.controller.prepare('start'))
@@ -334,7 +326,7 @@ class MainWindow(QMainWindow):
                 self.validation_summary.setText(' · '.join(details))
             preparing = 'prepare' in controller.calls
             self.validate.setText('Cancel validation' if preparing else 'Validate')
-            for button in (self.command, self.validate, self.enqueue, self.start):
+            for button in (self.validate, self.enqueue, self.start):
                 if button is self.validate and preparing:
                     button.setEnabled(not controller.validation_cancel.is_set())
                     button.setToolTip(t('Stop validation without adding jobs.'))
@@ -464,7 +456,6 @@ class MainWindow(QMainWindow):
 
     def focus_output(self, output_id):
         self.draft.focus_output(output_id)
-        self.toolbar.set_operation(self.draft.operation)
         self.schedule_render()
 
     def add_output(self):
@@ -517,7 +508,6 @@ class MainWindow(QMainWindow):
     def set_operation(self, operation):
         self.draft.set_operation(operation)
         self.controller.invalidate()
-        self.toolbar.set_operation(operation)
 
     def set_scope(self, scope):
         self.draft.scope = scope
@@ -721,7 +711,7 @@ class MainWindow(QMainWindow):
             self.capability_cancel = Event()
             self.controller.capabilities = None
             worker = CapabilityWorker(self.binaries, self.capability_cancel, self.settings_view.test_gpu.isChecked(),
-                                      self.settings_view.gpu_device.text().strip() or None, include_encoder_help=False)
+                                      self.settings_view.gpu_device.text().strip() or None)
             generation, binaries = self.controller.generation, self.binaries
             device = self.settings_view.gpu_device.text().strip()
             self.controller.launch('capabilities', worker,

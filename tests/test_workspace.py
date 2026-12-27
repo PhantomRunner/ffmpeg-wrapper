@@ -25,7 +25,7 @@ def test_inspector_fits_narrow_panel(app, tmp_path, operation_name, width):
     media = MediaFile(source_path, streams=(MediaStream(0, 'video', 'h264'), MediaStream(1, 'audio', 'aac')))
     draft.inspected(InspectionRecord(source_path, InspectionStatus.COMPLETED, media))
     draft.operation = MediaOperation(operation_name)
-    view = SettingsInspector(progressive=True)
+    view = SettingsInspector()
     apply_theme(view)
     view.resize(width, 500)
     view.show()

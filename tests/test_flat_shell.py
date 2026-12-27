@@ -22,11 +22,6 @@ def test_contextual_toolbar_and_native_shell(tmp_path):
         shell.set_page(route)
         assert not toolbar.add_files.isVisible()
         assert shell.page == route
-    shell.set_page('workspace')
-    seen = []
-    toolbar.operation_changed.connect(seen.append)
-    toolbar.operation_buttons[MediaOperation.COMPRESS].click()
-    assert seen == [MediaOperation.COMPRESS]
     assert len(shell.buttons) == 3
     window.close()
 

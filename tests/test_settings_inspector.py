@@ -27,7 +27,9 @@ def test_mixed_field_edit_preserves_other_values_and_remux_has_no_encoder(tmp_pa
     inspector.render(draft)
     assert inspector.fields['crf'].isHidden()
     assert inspector.fields['video_encoder'].isHidden()
-    assert inspector.groups['advanced'][0].isHidden()
+    assert inspector.fields['hardware_mode'].isHidden()
+    inspector.tabs.setCurrentIndex(1)
+    assert inspector.groups['audio'][0].isHidden() and not inspector.groups['media'][0].isHidden()
     draft.scope = EditScope.SELECTED
     draft.selected = ()
     inspector.render(draft)

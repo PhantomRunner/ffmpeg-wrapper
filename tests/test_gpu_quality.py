@@ -31,7 +31,7 @@ from media_wrapper.domain.remux import Container
 from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
 from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
 
-BUILD = BuildCapabilities(('test', 1, 1, 'v'), 'v', '', frozenset(GPU_ENCODERS), (), ())
+BUILD = BuildCapabilities(('test', 1, 1, 'v'), 'v', '', frozenset(GPU_ENCODERS), ())
 
 
 def report(*names):

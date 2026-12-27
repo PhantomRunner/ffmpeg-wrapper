@@ -23,13 +23,6 @@ def test_build_cache_and_binary_identity(tmp_path, monkeypatch):
     assert discover_build(executable, Event()) is first
     assert calls == [('-version',)]
     assert first.hwaccels == ('cuda', 'vaapi')
-    assert len(first.encoder_help) == 2
-    calls.clear()
-    compact = discover_build(executable, Event(), include_encoder_help=False)
-    assert compact.encoders == first.encoders and compact.hwaccels == first.hwaccels
-    assert compact.encoder_help == () and len(calls) == 4 and all(args[0] != '-h' for args in calls)
-    assert discover_build(executable, Event()) is first
-    assert discover_build(executable, Event(), include_encoder_help=False) is compact
     executable.write_bytes(b'build two changed')
     assert discover_build(executable, Event()).identity != first.identity
     assert discover_build(executable, Event(), refresh=True) is not first
@@ -44,7 +37,7 @@ def test_listed_is_never_runtime_proof(monkeypatch):
 
     from media_wrapper.application.capability_service import scan_capabilities
     from media_wrapper.domain.capabilities import BuildCapabilities, EncoderStatus
-    build = BuildCapabilities(('test', 1, 1, 'version'), 'version', '', frozenset({'h264_nvenc'}), ('cuda',), ())
+    build = BuildCapabilities(('test', 1, 1, 'version'), 'version', '', frozenset({'h264_nvenc'}), ('cuda',))
     monkeypatch.setattr('media_wrapper.application.capability_service.discover_build', lambda *a, **k: build)
     report = scan_capabilities(Path('ffmpeg'), Event())
     assert not report.working()
@@ -111,7 +104,7 @@ def test_cpu_gpu_auto_selection_requires_runtime_evidence(sample):
     plan = replace(plan, operation=MediaOperation.CONVERT,
                    media=replace(plan.media, streams=(MediaStream(0, 'video', 'h264'),)),
                    streams=(StreamSelection(0, EncodingProfile('libx264', bitrate=1000000)),))
-    build = BuildCapabilities(('test', 1, 1, 'v'), 'v', '', frozenset({'libx264', 'h264_nvenc'}), (), ())
+    build = BuildCapabilities(('test', 1, 1, 'v'), 'v', '', frozenset({'libx264', 'h264_nvenc'}), ())
     report = CapabilityReport(build, (EncoderCapability('h264_nvenc', True, EncoderStatus.LISTED),))
     assert select_hardware(plan, report, 'Auto').streams[0].profile.encoder == 'libx264'
     with pytest.raises(ValueError, match='runtime-tested'):
@@ -205,7 +198,7 @@ def test_multiple_gpu_preference_and_unknown_state(sample):
     plan = replace(plan, operation=MediaOperation.CONVERT,
                    media=replace(plan.media, streams=(MediaStream(0, 'video', 'h264'),)),
                    streams=(StreamSelection(0, EncodingProfile('libx264')),))
-    build = BuildCapabilities(('x', 1, 1, 'v'), 'v', '', frozenset(), (), ())
+    build = BuildCapabilities(('x', 1, 1, 'v'), 'v', '', frozenset(), ())
     report = CapabilityReport(build, (EncoderCapability('h264_nvenc', True, EncoderStatus.WORKING),
                                      EncoderCapability('h264_qsv', True, EncoderStatus.WORKING),
                                      EncoderCapability('h264_vaapi', True, EncoderStatus.UNKNOWN)))
