@@ -1,10 +1,11 @@
 """The release step with a stand-in for GitHub's command line; nothing is ever published here."""
 import hashlib
+import json
 import subprocess
 from pathlib import Path
 
 import pytest
-from publish_release import ROOT, main, project_version
+from publish_release import RELEASES, ROOT, main, project_version
 
 KINDS = ('Windows-x86_64-abc-setup.exe', 'Windows-x86_64-abc.zip', 'Linux-x86_64-abc.AppImage', 'Linux-x86_64-abc.tar.gz')
 
@@ -53,9 +54,20 @@ def test_new_version_is_published_with_every_package_and_checksum(tmp_path, proj
     assert command[0] == 'v3.1.0' and command[command.index('--target') + 1] == 'abc'
     assert Path(command[command.index('--notes-file') + 1]).read_text(encoding='utf-8') == 'What is new'
     assert '--latest' in command and '--prerelease' not in command
-    assert [Path(name).name for name in command[-5:]] == [*(f'MediaWrapper-3.1.0-{kind}' for kind in KINDS), 'SHA256SUMS.txt']
+    assert [Path(name).name for name in command[-6:]] == [
+        *(f'MediaWrapper-3.1.0-{kind}' for kind in KINDS), 'SHA256SUMS.txt', 'update.json']
     sums = (packages / 'SHA256SUMS.txt').read_bytes()
     assert sums.count(b'\n') == 4 and b'\r' not in sums
+
+
+def test_release_describes_its_packages_for_installed_programs(tmp_path, project):
+    packages = project('3.1.0')
+    publish(tmp_path, packages, GitHub())
+    description = json.loads((packages / 'update.json').read_text(encoding='utf-8'))
+    assert description['tag_name'] == 'v3.1.0' and description['prerelease'] is False
+    assert description['assets'] == [{
+        'name': f'MediaWrapper-3.1.0-{kind}', 'size': len(kind), 'digest': f'sha256:{hashlib.sha256(kind.encode()).hexdigest()}',
+        'browser_download_url': f'{RELEASES}/download/v3.1.0/MediaWrapper-3.1.0-{kind}'} for kind in KINDS]
 
 
 def test_published_version_is_left_alone(tmp_path, project, capsys):
