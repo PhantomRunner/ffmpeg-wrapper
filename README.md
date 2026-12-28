@@ -220,6 +220,11 @@ release with its tag. Nothing is published if a check fails or if the version
 already has a release. Installed programs update to it within a day. A version
 such as `3.2.0rc1` becomes a pre-release, which is not offered as an update.
 
+Every release also gets `update.json` with the size, SHA-256 and address of each
+package. Installed programs read it to find their update, so do not remove it. For
+a release made by hand without this file they ask the GitHub API instead, which
+answers only 60 times an hour per IP address.
+
 ## License
 
 [MIT](LICENSE). The packages also contain Python, Qt and PySide6 under their own
