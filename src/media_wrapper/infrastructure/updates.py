@@ -18,7 +18,7 @@ from media_wrapper.infrastructure.process_environment import external_environmen
 
 _REPOSITORY = 'PhantomRunner/ffmpeg-wrapper'
 # GitHub leaves pre-releases out of "latest", so nobody is updated to a candidate.
-LATEST = f'https://api.github.com/repos/{_REPOSITORY}/releases/latest'
+SOURCES = (f'https://api.github.com/repos/{_REPOSITORY}/releases/latest',)
 RELEASES = f'https://github.com/{_REPOSITORY}/releases'
 _LARGEST_REPLY = 2_000_000
 _LARGEST_PACKAGE = 1_000_000_000
@@ -86,21 +86,33 @@ def _package(release: dict, version: str, kind: str) -> Package | None:
     return None
 
 
-def find_update(installation: Installation, url: str = LATEST) -> Update | None:
-    try:
-        with open_url(url) as response:
-            reply = response.read(_LARGEST_REPLY + 1)
+def _latest_release(sources: tuple[str, ...]) -> dict | None:
+    """Return the first answer, or ``None`` when no source knows a release."""
+    for url in sources:
+        try:
+            with open_url(url) as response:
+                reply = response.read(_LARGEST_REPLY + 1)
+        except HTTPError as error:
+            if error.code == 404:
+                continue
+            raise
         if len(reply) > _LARGEST_REPLY:
             raise ValueError('The reply is too long')
-        release = json.loads(reply)
+        return json.loads(reply)
+    return None
+
+
+def find_update(installation: Installation, sources: tuple[str, ...] = SOURCES) -> Update | None:
+    try:
+        release = _latest_release(sources)
+        if release is None:  # Nothing but pre-releases has been published.
+            return None
         version = release['tag_name'].removeprefix('v')
         latest, installed = _version_key(version), _version_key(installation.version)
         if latest is None or installed is None or latest <= installed or release.get('prerelease'):
             return None
         return Update(version, _package(release, version, installation.kind))
     except HTTPError as error:
-        if error.code == 404:  # Nothing but pre-releases has been published.
-            return None
         reason = f'HTTP {error.code}'
     except (OSError, HTTPException) as error:
         reason = getattr(error, 'reason', None) or error

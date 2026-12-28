@@ -71,7 +71,7 @@ def installed(kind='installer', version='3.1.0', path=Path('program')):
 
 @pytest.mark.parametrize(('kind', 'name'), [('installer', SETUP), ('appimage', IMAGE), ('manual', None)])
 def test_newer_release_offers_the_package_for_this_kind_of_installation(serve, kind, name):
-    update = find_update(installed(kind), serve(release()))
+    update = find_update(installed(kind), (serve(release()),))
     assert update.version == '3.2.0' and update.page == f'{RELEASES}/tag/v3.2.0'
     if name is None:
         assert update.package is None
@@ -82,7 +82,7 @@ def test_newer_release_offers_the_package_for_this_kind_of_installation(serve, k
 @pytest.mark.parametrize(('version', 'newer'), [
     ('3.1.9', True), ('3.2.0rc1', True), ('3.2.0', False), ('3.10.0', False), ('4.0.0', False)])
 def test_only_a_newer_version_is_an_update(serve, version, newer):
-    assert bool(find_update(installed(version=version), serve(release()))) == newer
+    assert bool(find_update(installed(version=version), (serve(release()),))) == newer
 
 
 @pytest.mark.parametrize('changes', [
@@ -90,14 +90,14 @@ def test_only_a_newer_version_is_an_update(serve, version, newer):
     {'browser_download_url': f'https://example.invalid/{SETUP}'},
 ], ids=['no digest', 'other digest', 'empty', 'huge', 'other address'])
 def test_unverifiable_package_is_never_downloaded(serve, changes):
-    assert find_update(installed(), serve(release(**changes))).package is None
+    assert find_update(installed(), (serve(release(**changes)),)).package is None
 
 
 def test_missing_release_and_failed_checks(serve):
-    assert find_update(installed(), serve(b'{}', 404)) is None
+    assert find_update(installed(), (serve(b'{}', 404),)) is None
     for url in (serve(b'{}', 403), serve(b'not json'), serve(b'[]'), serve(b'{"tag_name": 3}'), 'http://127.0.0.1:9/none'):
         with pytest.raises(DownloadError, match='Could not check'):
-            find_update(installed(), url)
+            find_update(installed(), (url,))
 
 
 def test_download_is_verified_reused_and_older_ones_are_removed(tmp_path, serve):
