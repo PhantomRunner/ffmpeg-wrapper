@@ -8,6 +8,7 @@ from pathlib import Path
 from threading import Event
 
 import pytest
+from publish_release import collect_packages
 from test_flat_workbench import flat_window  # noqa: F401
 from test_operation_task import wait
 
@@ -91,6 +92,30 @@ def test_only_a_newer_version_is_an_update(serve, version, newer):
 ], ids=['no digest', 'other digest', 'empty', 'huge', 'other address'])
 def test_unverifiable_package_is_never_downloaded(serve, changes):
     assert find_update(installed(), (serve(release(**changes)),)).package is None
+
+
+def test_description_in_the_release_is_enough_and_the_api_is_only_a_substitute(serve):
+    unreachable, described, missing = 'http://127.0.0.1:9/api', serve(release()), serve(b'{}', 404)
+    assert find_update(installed(), (described, unreachable)).package.sha256 == DIGEST
+    assert find_update(installed(), (missing, serve(release()))).package.sha256 == DIGEST
+    assert find_update(installed(), (missing, missing)) is None
+    assert [url.split('/')[2] for url in updates.SOURCES] == ['github.com', 'api.github.com']
+
+
+@pytest.mark.parametrize('body', [b'<html>', b'[]', b'{"tag_name": "v3.2.0"}'], ids=['page', 'list', 'no files'])
+def test_damaged_description_is_reported_and_not_installed(serve, body):
+    with pytest.raises(DownloadError, match='Could not check'):
+        find_update(installed(), (serve(body), serve(release())))
+
+
+@pytest.mark.parametrize(('kind', 'name'), [('installer', SETUP), ('appimage', IMAGE)])
+def test_program_understands_the_description_made_when_publishing(tmp_path, serve, kind, name):
+    for package in (SETUP, IMAGE, SETUP.replace('-setup.exe', '.zip'), IMAGE.replace('.AppImage', '.tar.gz')):
+        (tmp_path / package).write_bytes(CONTENT)
+        (tmp_path / f'{package}.sha256').write_text(f'{DIGEST}  {package}\n', encoding='utf-8')
+    description = collect_packages(tmp_path, '3.2.0')[-1]
+    update = find_update(installed(kind), (serve(description.read_bytes()),))
+    assert update.package == Package('3.2.0', f'{RELEASES}/download/v3.2.0/{name}', len(CONTENT), DIGEST)
 
 
 def test_missing_release_and_failed_checks(serve):

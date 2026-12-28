@@ -17,9 +17,11 @@ from media_wrapper.infrastructure.download import DownloadError, Package, downlo
 from media_wrapper.infrastructure.process_environment import external_environment
 
 _REPOSITORY = 'PhantomRunner/ffmpeg-wrapper'
-# GitHub leaves pre-releases out of "latest", so nobody is updated to a candidate.
-SOURCES = (f'https://api.github.com/repos/{_REPOSITORY}/releases/latest',)
 RELEASES = f'https://github.com/{_REPOSITORY}/releases'
+# GitHub leaves pre-releases out of "latest", so nobody is updated to a candidate.
+# The API answers 60 times an hour per address, which many people may share. Files of a release
+# have no such limit, so the description among them comes first. A release made by hand has none.
+SOURCES = (f'{RELEASES}/latest/download/update.json', f'https://api.github.com/repos/{_REPOSITORY}/releases/latest')
 _LARGEST_REPLY = 2_000_000
 _LARGEST_PACKAGE = 1_000_000_000
 _VERSION = re.compile(r'(\d+)\.(\d+)\.(\d+)((?:a|b|rc)\d+)?')
