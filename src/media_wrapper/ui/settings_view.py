@@ -21,12 +21,14 @@ from PySide6.QtWidgets import (
 from media_wrapper.domain.capabilities import EncoderStatus
 from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.output_naming import draft_output_name
+from media_wrapper.domain.workbench_preferences import DEFAULT_PALETTE
 from media_wrapper.i18n import language, resolve_language, t
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import sidecar_directory
 from media_wrapper.ui.home_page import ElidedLabel
 from media_wrapper.ui.theme.tokens import SPACING
 from media_wrapper.ui.widgets.choice_row import ChoiceRow
 from media_wrapper.ui.widgets.motion import set_motion
+from media_wrapper.ui.widgets.palette_row import PaletteRow
 from media_wrapper.ui.widgets.reveal import Disclosure, Reveal
 from media_wrapper.ui.widgets.section_rail import SectionPages, SectionRail
 from media_wrapper.ui.widgets.setup_card import large_button
@@ -177,8 +179,10 @@ class SettingsView(QWidget):
     def _appearance(self, preferences):
         page = Section(t('Appearance'), t('How the program looks. Changes apply at once.'))
         system = ('system', t('System'), '')
-        self.theme = ChoiceRow(t('Theme'), (system, ('light', t('Light'), ''), ('dark', t('Dark'), '')),
+        self.theme = ChoiceRow(t('Theme'), (system, ('light', t('Light'), ''), ('dark', t('Dark'), ''),
+                                            ('black', t('Black'), t('Black surfaces save power on an OLED screen.'))),
                                getattr(preferences, 'theme', 'system'))
+        self.palette_row = PaletteRow(getattr(preferences, 'palette', DEFAULT_PALETTE))
         self.language = ChoiceRow(t('Language'), (system, ('en', 'English', ''), ('ru', 'Русский', '')),
                                   getattr(preferences, 'language', 'system'))
         note = _label('Restart MediaWrapper to change the language. / Перезапустите MediaWrapper, чтобы сменить язык.', 'fieldHelp')
@@ -190,9 +194,11 @@ class SettingsView(QWidget):
         self.remember_window = SwitchRow(t('Remember window size and position'), getattr(preferences, 'remember_window', True),
                                          t('The window opens where it was closed.'), off=t('The window opens in its standard size.'))
         self.theme.changed.connect(self._summarize)
+        self.palette_row.changed.connect(self._summarize)
         self.motion.changed.connect(set_motion)
         self.language.changed.connect(lambda key: self.language_note.set_open(resolve_language(key) != language()))
         page.block(self.theme)
+        page.block(self.palette_row)
         page.block(self.language, self.language_note)
         page.block(self.motion)
         page.block(self.remember_window)
@@ -487,7 +493,7 @@ class SettingsView(QWidget):
             return row.buttons[row.current].text()
 
         folder = self.output_folder.text().strip()
-        buttons['appearance'].set_summary(t('Theme: {name}', name=chosen(self.theme).lower()))
+        buttons['appearance'].set_summary(f'{chosen(self.theme)}, {chosen(self.palette_row).lower()}')
         buttons['files'].set_summary(Path(folder).name or folder if folder else t('Next to the originals'))
         binaries, detecting = self._shown_binaries, self._detecting
         # A daily build is named by its date and a long commit; the date is enough here.

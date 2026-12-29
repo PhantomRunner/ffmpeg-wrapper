@@ -8,6 +8,11 @@ from media_wrapper.domain.preferences import Preferences
 from media_wrapper.i18n import LANGUAGES
 
 
+THEMES = ('system', 'light', 'dark', 'black')
+PALETTES = ('blood', 'petrol', 'ocean', 'forest', 'amber', 'rose', 'graphite')
+DEFAULT_PALETTE = PALETTES[0]
+
+
 @dataclass(frozen=True)
 class WorkbenchPreferences(Preferences):
     version: int = 2
@@ -22,6 +27,7 @@ class WorkbenchPreferences(Preferences):
     remember_window: bool = True
     gpu_device: str = ''
     theme: str = 'system'
+    palette: str = DEFAULT_PALETTE
     expert: bool = False
     language: str = 'system'
     motion: str = 'system'
@@ -57,8 +63,10 @@ class WorkbenchPreferences(Preferences):
         Preferences.from_dict({key: 1 if key == 'version' else values[key] for key in legacy_keys})
         if values['route'] not in ('home', 'workspace', 'queue', 'results', 'settings'):
             raise ValueError('Invalid page route')
-        if values['theme'] not in ('system', 'light', 'dark'):
+        if values['theme'] not in THEMES:
             raise ValueError('Invalid theme')
+        if values['palette'] not in PALETTES:
+            raise ValueError('Invalid palette')
         if values['language'] not in ('system', *LANGUAGES):
             raise ValueError('Invalid language')
         if values['motion'] not in ('system', 'full', 'reduced'):

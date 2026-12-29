@@ -72,7 +72,7 @@ class ActionButton(QPushButton):
     def _refresh_icon(self) -> None:
         if self._icon_name:
             colors = theme_colors(self.window().property('themeResolved'))
-            foreground = colors['on_accent'] if self.property('variant') == 'primary' else colors['text']
+            foreground = colors['on_fill'] if self.property('variant') == 'primary' else colors['text']
             self.setIcon(icon(self._icon_name, color=foreground))
 
     def event(self, event: QEvent) -> bool:

@@ -82,8 +82,8 @@ class ProgressButton(QAbstractButton):
             return colors['control'], colors['text'], colors['accent']
         if not self.isEnabled():
             return colors['subtle'], colors['secondary'], colors['control']
-        name = 'processing' if self.isDown() else 'accent_hover' if self.underMouse() else 'accent'
-        return colors[name], colors['on_accent'], colors[name]
+        name = 'fill_pressed' if self.isDown() else 'fill_hover' if self.underMouse() else 'fill'
+        return colors[name], colors['on_fill'], colors[name]
 
     def paintEvent(self, _event):
         colors = theme_colors(self.window().property('themeResolved'))
@@ -100,8 +100,8 @@ class ProgressButton(QAbstractButton):
             # The same label again in the contrasting color, clipped to the filled part.
             painter.save()
             painter.setClipRect(QRectF(0, 0, self.width() * self.fill.value, self.height()))
-            painter.fillPath(shape, QColor(colors['accent']))
-            self._label(painter, colors['on_accent'])
+            painter.fillPath(shape, QColor(colors['fill']))
+            self._label(painter, colors['on_fill'])
             painter.restore()
         painter.setPen(QPen(QColor(border), 1))
         painter.drawPath(shape)

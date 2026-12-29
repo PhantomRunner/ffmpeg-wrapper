@@ -428,3 +428,18 @@ def test_ffmpeg_is_downloaded_with_one_button(home, monkeypatch, tmp_path):
     window.setup.cancel.click()
     wait(app, lambda: not window.controller.busy)
     assert len(used) == 1 and window.setup.download.state == 'ready' and not window.setup.problem.isVisible()
+
+
+def test_icons_follow_a_theme_that_changes_on_the_open_page(home, clip):
+    app, window = home
+    add(app, window, clip())
+    row = next(iter(window.home.rows.values()))
+
+    def ink():
+        image = row.remove.icon().pixmap(18, 18).toImage()
+        return max((image.pixelColor(x, y) for x in range(image.width()) for y in range(image.height())), key=lambda c: c.alpha()).lightness()
+
+    window.settings_view.theme.choose('light')
+    assert ink() < 128
+    window.settings_view.theme.choose('dark')
+    assert ink() > 128

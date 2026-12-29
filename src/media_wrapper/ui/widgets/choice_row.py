@@ -24,9 +24,8 @@ class ChoiceRow(QWidget):
         self.buttons, self.explanations = {}, {}
         self.wanted, self.columns = columns or len(choices), 0
         for key, label, explanation in choices:
-            button = QPushButton(label)
+            button = self.make_button(key, label)
             button.setCheckable(True)
-            button.setProperty('variant', 'segment')
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             button.setAccessibleName(f'{title}: {label}')
@@ -43,6 +42,11 @@ class ChoiceRow(QWidget):
         self._current = None
         self.buttons[current].setChecked(True)
 
+    def make_button(self, _key, label):
+        button = QPushButton(label)
+        button.setProperty('variant', 'segment')
+        return button
+
     @property
     def current(self):
         return self._current
@@ -56,11 +60,13 @@ class ChoiceRow(QWidget):
             for index, button in enumerate(self.buttons.values()):
                 self.grid.addWidget(button, index // columns, index % columns)
 
+    def possible_columns(self):
+        return [columns for columns in range(self.wanted, 1, -1) if self.wanted % columns == 0]
+
     def _fit(self):
         """Use fewer columns when a large system font would cut a label."""
         widest, gap = max(button.sizeHint().width() for button in self.buttons.values()), self.grid.spacing()
-        self._arrange(next((columns for columns in range(self.wanted, 1, -1) if self.wanted % columns == 0 and
-                            columns * (widest + gap) - gap <= self.width()), 1))
+        self._arrange(next((columns for columns in self.possible_columns() if columns * (widest + gap) - gap <= self.width()), 1))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

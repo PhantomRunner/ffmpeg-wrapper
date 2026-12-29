@@ -52,10 +52,10 @@ QPushButton:pressed, QToolButton:pressed { background: $selection; border-color:
 QPushButton:focus, QToolButton:focus { border-color: $accent; }
 QPushButton:checked, QToolButton:checked { background: $selection; color: $accent; border-color: $accent; }
 QPushButton[variant="primary"] {
-    background: $accent; color: $on_accent; border-color: $accent; font-weight: 600;
+    background: $fill; color: $on_fill; border-color: $fill; font-weight: 600;
 }
-QPushButton[variant="primary"]:hover { background: $accent_hover; border-color: $accent_hover; }
-QPushButton[variant="primary"]:pressed { background: $processing; }
+QPushButton[variant="primary"]:hover { background: $fill_hover; border-color: $fill_hover; }
+QPushButton[variant="primary"]:pressed { background: $fill_pressed; border-color: $fill_pressed; }
 QPushButton[variant="primary"]:focus { border-color: $text; }
 QPushButton:disabled, QToolButton:disabled, QPushButton[variant="primary"]:disabled {
     background: $subtle; color: $secondary; border-color: $control;
@@ -166,7 +166,7 @@ QCheckBox::indicator, QAbstractItemView::indicator {
 }
 QCheckBox::indicator:hover, QAbstractItemView::indicator:hover { border-color: $accent; }
 QCheckBox::indicator:checked, QAbstractItemView::indicator:checked {
-    background: $accent; image: url("$check_icon"); border-color: $accent;
+    background: $fill; image: url("$check_icon"); border-color: $fill;
 }
 QCheckBox::indicator:indeterminate, QAbstractItemView::indicator:indeterminate {
     background: $selection; image: url("$minus_icon"); border-color: $accent;
@@ -196,7 +196,7 @@ QMenu::item { padding: 8px 26px 8px 12px; border-radius: 5px; background: transp
 QMenu::item:selected { background: $selection; color: $accent; }
 QMenu::item:disabled { color: $secondary; }
 QMenu::separator { height: 1px; background: $border; margin: 5px 8px; }
-QMenu::indicator:checked { image: url("$check_icon"); background: $accent; border-radius: 3px; }
+QMenu::indicator:checked { image: url("$check_icon"); background: $fill; border-radius: 3px; }
 QMenu::right-arrow { image: url("$chevron_right"); width: 12px; height: 12px; }
 QToolTip { background: $control; color: $text; border: 1px solid $border; border-radius: 6px; padding: 7px 10px; }
 QSizeGrip { image: none; background: transparent; width: 12px; height: 12px; }

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
+from media_wrapper.domain.workbench_preferences import DEFAULT_PALETTE
 from media_wrapper.i18n import t
 from media_wrapper.ui.localize import localize
 from media_wrapper.ui.theme import apply_theme, theme_colors
@@ -137,7 +138,8 @@ class DialogTheme(QObject):
         dialog.setProperty('studioDialog', True)
         localize(dialog)
         dialog.setWindowFlag(Qt.WindowType.FramelessWindowHint)
-        apply_theme(dialog, self.parent().property('themeMode') or 'dark')
+        window = self.parent()
+        apply_theme(dialog, window.property('themeMode') or 'dark', window.property('themePalette') or DEFAULT_PALETTE)
         # QWidget margins reserve space for the overlay independently of the
         # layout margins rebuilt by QMessageBox when its icon or text changes.
         margins = dialog.contentsMargins()

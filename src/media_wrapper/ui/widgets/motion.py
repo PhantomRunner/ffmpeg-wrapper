@@ -65,11 +65,12 @@ class Transition(QVariantAnimation):
         self._apply()
 
     def go(self, target, *, animate=True):
-        if target == self.target and (self.state() == QVariantAnimation.State.Running or self.value == target):
+        animate = animate and not reduced_motion()
+        if target == self.target and (self.value == target or animate and self.state() == QVariantAnimation.State.Running):
             return
         self.target = target
         self.stop()
-        if not animate or reduced_motion():
+        if not animate:
             self._step(target)
             return
         self.setStartValue(float(self.value))

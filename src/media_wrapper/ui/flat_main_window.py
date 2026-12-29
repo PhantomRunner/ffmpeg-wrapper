@@ -29,7 +29,7 @@ from media_wrapper.domain.goals import clean_options
 from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskStatus
-from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
+from media_wrapper.domain.workbench_preferences import DEFAULT_PALETTE, WorkbenchPreferences
 from media_wrapper.i18n import t, tn
 from media_wrapper.infrastructure.ffmpeg.installer import (
     install_ffmpeg,
@@ -53,6 +53,7 @@ from media_wrapper.ui.widgets.combo_box import ReadableComboBox
 from media_wrapper.ui.widgets.controls import ActionButton
 from media_wrapper.ui.widgets.motion import set_motion
 from media_wrapper.ui.widgets.setup_card import SetupCard
+from media_wrapper.ui.widgets.theme_wash import ThemeWash
 from media_wrapper.ui.workers import CapabilityWorker, DownloadWorker
 
 
@@ -74,7 +75,8 @@ class MainWindow(QMainWindow):
         self.preferences_loaded = settings_service.load() if settings_service else WorkbenchPreferences()
         preferences = self.preferences_loaded
         set_motion(getattr(preferences, 'motion', 'system'))
-        apply_theme(self, getattr(preferences, 'theme', 'system'))
+        apply_theme(self, getattr(preferences, 'theme', 'system'), getattr(preferences, 'palette', DEFAULT_PALETTE))
+        self.theme_wash = ThemeWash(self)
         QApplication.instance().styleHints().colorSchemeChanged.connect(self.system_theme_changed)
         self.resize(max(1024, preferences.width), max(680, preferences.height))
         if not getattr(preferences, 'remember_window', True):
@@ -224,7 +226,8 @@ class MainWindow(QMainWindow):
         settings.cancel_scan.clicked.connect(lambda: self.capability_cancel.set())
         settings.export_diagnostics.clicked.connect(self.export_diagnostics)
         settings.log_level.changed.connect(self.set_log_level)
-        settings.theme.changed.connect(self.change_theme)
+        for row in (settings.theme, settings.palette_row):
+            row.changed.connect(lambda key, row=row: self.theme_wash.change(self.change_theme, row.buttons[key]))
         settings.defaults_changed.connect(self.defaults_changed)
         settings.browse_output.clicked.connect(self.browse_output)
         settings.messages.clicked.connect(
@@ -565,7 +568,7 @@ class MainWindow(QMainWindow):
         dialog = QDialog(self)
         dialog.setWindowTitle(title)
         dialog.resize(760, 500)
-        apply_theme(dialog, self.theme_mode())
+        self.color(dialog)
         layout = QVBoxLayout(dialog)
         editor = QTextEdit()
         editor.setReadOnly(True)
@@ -804,14 +807,20 @@ class MainWindow(QMainWindow):
     def theme_mode(self):
         return self.settings_view.theme.current if hasattr(self, 'settings_view') else self.property('themeMode') or 'system'
 
+    def theme_palette(self):
+        return self.settings_view.palette_row.current if hasattr(self, 'settings_view') else self.property('themePalette')
+
     def change_theme(self, *_):
-        apply_theme(self, self.theme_mode())
-        for dialog in self._dialogs:
-            apply_theme(dialog, self.theme_mode())
+        for window in (self, *self._dialogs):
+            self.color(window)
+        self.home.recolor()
+
+    def color(self, window):
+        apply_theme(window, self.theme_mode(), self.theme_palette())
 
     def system_theme_changed(self, *_):
         if self.theme_mode() == 'system':
-            self.change_theme()
+            self.theme_wash.change(self.change_theme)
 
     def defaults_changed(self, *_):
         settings = self.settings_view
@@ -978,7 +987,7 @@ class MainWindow(QMainWindow):
             return ()
         dialog = QDialog(self)
         dialog.setWindowTitle('Choose audio tracks')
-        apply_theme(dialog, self.theme_mode())
+        self.color(dialog)
         layout = QVBoxLayout(dialog)
         layout.addWidget(QLabel('A separate file will be created for each checked track.'))
         picks = []
@@ -1076,7 +1085,7 @@ class MainWindow(QMainWindow):
         from media_wrapper.ui.preset_dialog import PresetDialog
 
         dialog = PresetDialog(self)
-        apply_theme(dialog, self.theme_mode())
+        self.color(dialog)
         self._dialogs.append(dialog)
         dialog.show()
 
@@ -1120,7 +1129,7 @@ class MainWindow(QMainWindow):
                      'naming_template': self.controller.defaults.get('template', '{name}_{operation}'),
                      'auto_number': self.settings_view.auto_number.isChecked(),
                      'remember_window': self.settings_view.remember_window.isChecked(), 'gpu_device': self.settings_view.gpu_device.text(),
-                     'theme': self.theme_mode(), 'expert': self.shell.expert.isChecked(),
+                     'theme': self.theme_mode(), 'palette': self.theme_palette(), 'expert': self.shell.expert.isChecked(),
                      'language': self.settings_view.language.current, 'motion': self.settings_view.motion.current,
                      'gpu_tests': self.settings_view.test_gpu.isChecked(), 'goal': self.home_session.goal,
                      'auto_update': self.updates.automatic,

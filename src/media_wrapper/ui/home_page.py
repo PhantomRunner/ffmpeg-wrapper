@@ -529,14 +529,15 @@ class HomePage(QWidget):
 
     def refresh(self):
         session = self.session
-        self._recolor()
+        self.recolor()
         busy = session.starting or session.running
         states = {item.id: session.state(item) for item in session.files}
         self._refresh_files(busy, states)
         self._refresh_choices(busy)
         self._refresh_action(busy, states)
 
-    def _recolor(self):
+    def recolor(self):
+        """Icons are pictures. They follow the theme of the system even while this page is open."""
         theme = self.window().property('themeResolved')
         if theme != self._theme:
             self._theme = theme

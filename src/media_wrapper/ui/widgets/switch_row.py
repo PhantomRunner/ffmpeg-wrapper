@@ -93,12 +93,12 @@ class SwitchRow(QCheckBox):
         painter.drawText(QRect(0, top + title + 2, width, body), flags, self.description)
         value, track = self.knob.value, QRectF(self.track()).adjusted(0.5, 0.5, -0.5, -0.5)
         active = self.hasFocus() or self.underMouse() and self.isEnabled()
-        painter.setBrush(_mix(colors['control'], colors['accent'], value))
-        painter.setPen(QPen(_mix(colors['accent' if active else 'border'], colors['accent'], value), 1))
+        painter.setBrush(_mix(colors['control'], colors['fill'], value))
+        painter.setPen(QPen(_mix(colors['accent' if active else 'border'], colors['fill'], value), 1))
         painter.drawRoundedRect(track, track.height() / 2, track.height() / 2)
         size = track.height() - 7
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_mix(colors['secondary'], colors['on_accent'], value))
+        painter.setBrush(_mix(colors['secondary'], colors['on_fill'], value))
         painter.drawEllipse(QRectF(track.left() + 3.5 + (track.width() - size - 7) * value, track.top() + 3.5, size, size))
         if self.hasFocus():
             painter.setBrush(Qt.BrushStyle.NoBrush)

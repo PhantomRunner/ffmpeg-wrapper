@@ -23,8 +23,10 @@ from media_wrapper.infrastructure.ffmpeg.binary_resolver import (
     sidecar_directory,
 )
 from media_wrapper.ui.flat_main_window import MainWindow
+from media_wrapper.ui.theme import theme_colors
 from media_wrapper.ui.widgets.motion import DURATION, set_motion
 from media_wrapper.ui.widgets.switch_row import SwitchRow
+from media_wrapper.ui.widgets.theme_wash import DURATION as WASH
 
 SECTIONS = ['appearance', 'files', 'ffmpeg', 'gpu', 'updates', 'diagnostics']
 
@@ -315,12 +317,12 @@ def test_another_ffmpeg_chosen_during_a_check_is_checked_too(settings, monkeypat
 
 def test_saved_choices_are_shown_and_survive_unchanged(settings):
     app, _window, _ = settings
-    stored = replace(WorkbenchPreferences(), theme='dark', language='ru', motion='full', remember_window=False, auto_number=True,
+    stored = replace(WorkbenchPreferences(), theme='black', palette='amber', language='ru', motion='full', remember_window=False, auto_number=True,
                      output_folder='D:/Results', naming_template='{stem}_{index}', gpu_tests=False, gpu_device='/dev/dri/renderD129',
                      log_level='WARNING', binary_mode='bundled', binary_directory='D:/portable/bin', expert=True, route='settings')
     other = MainWindow(settings_service=SimpleNamespace(load=lambda: stored, warning='', save=lambda _: '', loaded_version=2))
     current = other.preferences()
-    for name in ('theme', 'language', 'motion', 'remember_window', 'auto_number', 'output_folder', 'naming_template', 'gpu_tests',
+    for name in ('theme', 'palette', 'language', 'motion', 'remember_window', 'auto_number', 'output_folder', 'naming_template', 'gpu_tests',
                  'gpu_device', 'log_level', 'binary_mode', 'binary_directory'):
         assert getattr(current, name) == getattr(stored, name), name
     view = other.settings_view
@@ -355,7 +357,7 @@ def test_the_list_tells_the_current_values(settings):
     view.log_level.choose('DEBUG')
     view.output_folder.setText('D:/Results')
     assert [buttons[key].summary for key in ('appearance', 'files', 'updates', 'diagnostics')] == [
-        'Theme: dark', 'Results', 'Version 3.1.1', 'Log: everything']
+        'Dark, blood', 'Results', 'Version 3.1.1', 'Log: everything']
     assert buttons['files'].accessibleDescription() == 'Results'
 
 
@@ -391,3 +393,103 @@ def test_configure_ffmpeg_opens_its_section(settings):
     window.shell.set_page('workspace')
     window.ffmpeg_setup.click()
     assert window.shell.page == 'settings' and window.settings_view.pages.current == 'ffmpeg'
+
+
+def colored(window, scheme):
+    """The window, its style and the pixels behind the page use the colors of ``scheme``."""
+    background = theme_colors(scheme)['background']
+    corner = window.settings_view.mapTo(window, QPoint(2, window.settings_view.height() - 4))
+    picture = window.grab()
+    pixel = picture.toImage().pixelColor(corner * picture.devicePixelRatio())
+    return window.property('themeResolved') == scheme and pixel.name().upper() == background
+
+
+def test_touch_chooses_a_palette_and_the_window_stays_usable(settings):
+    app, window, _ = settings
+    view, device, wash = window.settings_view, QTest.createTouchDevice(), window.theme_wash
+    view.theme.choose('dark')
+    wait(app, lambda: settled(wash.growth))
+    pinned = [button.mapTo(window, QPoint()) for button in view.palette_row.buttons.values()]
+    card = view.palette_row.buttons['amber']
+    touch(window, device, card.mapTo(window, card.rect().center()))
+    assert view.palette_row.current == 'amber' and window.property('themeResolved') == 'amber-dark'
+    assert wash.isVisible() and wash.origin.toPoint() == card.mapTo(window, card.rect().center())
+    assert [button.mapTo(window, QPoint()) for button in view.palette_row.buttons.values()] == pinned
+    # The picture of the old colors lies above the page and lets a press through.
+    target = view.remember_window
+    before = target.isChecked()
+    touch(window, device, target.mapTo(window, target.rect().center()))
+    assert target.isChecked() is not before
+    wait(app, lambda: settled(wash.growth, card.ring))
+    assert not wash.isVisible() and wash.picture is None and colored(window, 'amber-dark')
+    assert [key for key, button in view.palette_row.buttons.items() if button.ring.value] == ['amber']
+
+
+def test_new_colors_spread_from_the_control_and_settle(settings):
+    app, window, _ = settings
+    view, wash = window.settings_view, window.theme_wash
+    view.theme.choose('light')
+    wait(app, lambda: settled(wash.growth))
+    view.theme.choose('black')
+    started, sizes = time.monotonic(), []
+    while not settled(wash.growth):
+        sizes.append(wash.growth.value)
+        app.processEvents()
+    elapsed = time.monotonic() - started
+    assert sizes == sorted(sizes) and 0 <= sizes[0] < 0.5 and max(sizes) <= 1
+    assert WASH / 1000 * 0.8 <= elapsed <= WASH / 1000 + 0.35
+    assert not wash.isVisible() and colored(window, 'blood-black')
+
+
+def test_arrow_keys_choose_a_palette_and_keep_the_focus(settings):
+    app, window, _ = settings
+    view = window.settings_view
+    view.theme.choose('dark')
+    view.theme.buttons['dark'].setFocus()
+    QTest.keyClick(window.focusWidget(), Qt.Key.Key_Tab)
+    assert window.focusWidget() is view.palette_row.buttons['blood']
+    # Back and forth through the rows, however many the width gives. The presses are faster than
+    # the transition: every one starts from what is on the screen.
+    names, columns = list(view.palette_row.buttons), view.palette_row.columns
+    path = []
+    for start in range(0, len(names), columns):
+        row = names[start:start + columns]
+        path += [(Qt.Key.Key_Down, row[0])] if start else []
+        path += [(Qt.Key.Key_Right, name) for name in row[1:]] + [(Qt.Key.Key_Left, name) for name in row[-2::-1]]
+    assert {name for _, name in path} | {names[0]} == set(names)
+    for key, expected in path:
+        QTest.keyClick(window.focusWidget(), key)
+        assert view.palette_row.current == expected and window.focusWidget() is view.palette_row.buttons[expected]
+        app.processEvents()
+    assert window.theme_wash.isVisible()
+    QTest.keyClick(window.focusWidget(), Qt.Key.Key_Tab)
+    assert window.focusWidget() is view.language.buttons[view.language.current]
+    wait(app, lambda: settled(window.theme_wash.growth))
+    assert colored(window, f'{expected}-dark')
+
+
+def test_without_motion_a_palette_changes_at_once(settings):
+    _app, window, _ = settings
+    view, wash = window.settings_view, window.theme_wash
+    view.motion.choose('reduced')
+    for theme, palette in (('light', 'rose'), ('black', 'graphite'), ('dark', 'ocean')):
+        view.theme.choose(theme)
+        view.palette_row.choose(palette)
+        assert settled(wash.growth, view.palette_row.buttons[palette].ring) and not wash.isVisible()
+        assert view.palette_row.buttons[palette].ring.value == 1.0 and colored(window, f'{palette}-{theme}')
+    assert window.preferences().palette == 'ocean' and window.preferences().theme == 'dark'
+
+
+def test_resizing_ends_the_change_of_colors(settings):
+    app, window, _ = settings
+    window.settings_view.palette_row.choose('forest')
+    assert window.theme_wash.isVisible()
+    window.resize(900, 640)
+    app.processEvents()
+    assert not window.theme_wash.isVisible() and settled(window.theme_wash.growth)
+    # An open dialog gets the colors too, without a circle of its own.
+    window.show_text('Messages', 'text')
+    window.settings_view.palette_row.choose('rose')
+    dialog = window._dialogs[-1]
+    assert dialog.property('themeResolved') == window.property('themeResolved') and 'rose-' in dialog.property('themeResolved')
+    dialog.close()
