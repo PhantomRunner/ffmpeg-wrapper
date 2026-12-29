@@ -3,7 +3,7 @@ from threading import Event
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from media_wrapper.i18n import number, t
 from media_wrapper.infrastructure.updates import (
@@ -12,8 +12,11 @@ from media_wrapper.infrastructure.updates import (
     prepare_restart,
     remove_downloads,
 )
-from media_wrapper.ui.workers import DownloadWorker
+from media_wrapper.ui.theme.tokens import SPACING
 from media_wrapper.ui.widgets.controls import ActionButton
+from media_wrapper.ui.widgets.setup_card import large_button
+from media_wrapper.ui.widgets.switch_row import SwitchRow
+from media_wrapper.ui.workers import DownloadWorker
 
 _FIRST_CHECK = 3_000
 _HOUR = 3_600_000
@@ -171,31 +174,32 @@ class UpdateBar(QFrame):
         self.page.setText(t('Open the download page') if manual else t('What is new'))
 
 
-class UpdateSettings(QFrame):
+class UpdateSettings(QWidget):
     def __init__(self, updates, parent=None):
         super().__init__(parent)
-        self.setProperty('role', 'settingsSection')
         self.updates = updates
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(8)
-        heading = QLabel(t('Program updates'))
-        heading.setProperty('role', 'sectionTitle')
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
         self.status = QLabel()
-        self.status.setProperty('role', 'sourceSummary')
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.automatic = QCheckBox(t('Check for updates and download them automatically'))
-        self.automatic.setChecked(updates.automatic)
-        self.automatic.toggled.connect(updates.set_automatic)
-        self.check = ActionButton(t('Check now'))
+        self.check = large_button(t('Check now'))
+        self.check.set_icon('refresh')
         self.check.clicked.connect(updates.check)
-        actions = QHBoxLayout()
-        actions.addWidget(self.check)
-        actions.addStretch()
-        for widget in (heading, self.status, self.automatic):
-            layout.addWidget(widget)
-        layout.addLayout(actions)
+        state = QHBoxLayout()
+        state.setSpacing(2 * SPACING)
+        state.addWidget(self.status, 1)
+        state.addWidget(self.check, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.automatic = SwitchRow(t('Check for updates and download them automatically'), updates.automatic,
+                                   t('Once a day. Nothing is installed without your press.'),
+                                   off=t('New versions are looked for only when you ask.'))
+        self.automatic.toggled.connect(updates.set_automatic)
+        line = QFrame()
+        line.setProperty('role', 'hairline')
+        layout.addLayout(state)
+        layout.addWidget(line)
+        layout.addWidget(self.automatic)
         self.setVisible(updates.installation is not None)
         updates.changed.connect(self.refresh)
         self.refresh()

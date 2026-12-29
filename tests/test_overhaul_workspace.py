@@ -90,10 +90,10 @@ def test_inspector_focus_filter_and_keyboard_inclusion(flat_window, sample, tmp_
 
 def test_theme_and_results_routes(flat_window):  # noqa: F811
     app, window = flat_window
-    window.theme_picker.setCurrentIndex(window.theme_picker.findData('dark'))
+    window.settings_view.theme.choose('dark')
     dark = window.styleSheet()
     assert window.preferences().theme == 'dark'
-    window.theme_picker.setCurrentIndex(window.theme_picker.findData('light'))
+    window.settings_view.theme.choose('light')
     assert window.styleSheet() != dark and window.preferences().theme == 'light'
 
     window.shell.set_page('results')

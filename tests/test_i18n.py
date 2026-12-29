@@ -24,7 +24,8 @@ SOURCE = Path(i18n.__file__).parent
 CATALOGUE = json.loads(files('media_wrapper').joinpath('resources/locale/ru.json').read_text(encoding='utf-8'))
 # Names that are the same in every language.
 SAME = {'DaVinci', 'Discord Nitro Basic.', 'Discord Nitro.', 'Telegram.', 'is preserved'}
-NAMES = re.compile(r'MediaWrapper|FFmpeg|FFprobe|OBS|Discord|Telegram|DaVinci|Resolve|Premiere|Pro(Res)?\b|CapCut|Kdenlive|Linux|Windows|'
+# "_convert.mkv" is the end of a real file name in the example of the naming template.
+NAMES = re.compile(r'MediaWrapper|GitHub|_convert\.mkv|FFmpeg|FFprobe|OBS|Discord|Telegram|DaVinci|Resolve|Premiere|Pro(Res)?\b|CapCut|Kdenlive|Linux|Windows|'
                    r'macOS|DNxHR|HEVC|AAC|FLAC|ALAC|PCM|Opus|Ogg|CRF|VAAPI|PATH|MKV|MOV|WAV|WebM|Matroska|QuickTime|AOM|SVT|FFV1|bin\b|'
                    r'English|DEBUG|INFO|WARNING|ERROR|CRITICAL|\w+_(nvenc|amf|qsv|vaapi|videotoolbox|ks|s16le|s24le|s32le|f32le)|'
                    r'lib\w+|ffv1|dnxhd|flac|alac|(ultra|super|very)?(fast|slow)(er)?|medium|yuv\w+|/dev/\S+|ffmpeg/bin|\bffmpeg\b|\{\w+\}|-\w+')
