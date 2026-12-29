@@ -64,6 +64,9 @@ passed the test. `Up` and `Down` move between sections, `Tab` enters the open on
 Another FFmpeg is checked as soon as it is chosen. A new language applies after a
 restart.
 
+The appearance is a theme (system, light, dark or black) and one of seven color palettes.
+Both apply at once and are kept.
+
 ## Expert mode: detailed control of a batch
 
 The **Expert mode** switch shows the editor, queue and results. `Alt+Home`
