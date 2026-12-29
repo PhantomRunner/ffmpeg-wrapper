@@ -47,6 +47,9 @@ class ChoiceRow(QWidget):
     def current(self):
         return self._current
 
+    def choose(self, key):
+        self.buttons[key].setChecked(True)
+
     def _arrange(self, columns):
         if columns != self.columns:
             self.columns = columns

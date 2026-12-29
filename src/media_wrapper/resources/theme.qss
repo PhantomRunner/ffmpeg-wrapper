@@ -23,6 +23,9 @@ QLabel[role="sectionTitle"] { color: $text; font-size: 13px; font-weight: 600; p
 QWidget[role="panelHeader"] { background: transparent; }
 QLabel[role="sourceSummary"] { color: $secondary; padding: 8px 10px; background: $subtle; border-radius: 6px; }
 QFrame[role="settingsSection"] { background: $subtle; border: 1px solid $border; border-radius: ${radius}px; }
+QPushButton[variant="disclosure"] { min-height: 34px; padding: 4px 10px 4px 0px; background: transparent; border-color: transparent; text-align: left; }
+QPushButton[variant="disclosure"]:hover { color: $accent; }
+QPushButton[variant="disclosure"]:focus { color: $accent; border-color: $accent; }
 
 /* Custom window chrome and the persistent workspace header. */
 QLabel#brandTitle { font-size: 19px; font-weight: 600; letter-spacing: -0.5px; }

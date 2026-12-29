@@ -33,6 +33,7 @@ _PATHS = {
     'trash': '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
     'plus': '<path d="M12 5v14M5 12h14"/>',
     'check': '<path d="m5 12 4 4L19 6"/>',
+    'chip': '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4ZM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3M18 9h3m-3 6h3"/>',
     'info': '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.1"/>',
     'warning': '<path d="M10.3 4 2 19a1 1 0 0 0 1 2h18a1 1 0 0 0 1-2L13.7 4a2 2 0 0 0-3.4 0ZM12 9v4m0 4v.1"/>',
     'chevron-down': '<path d="m6 9 6 6 6-6"/>',
