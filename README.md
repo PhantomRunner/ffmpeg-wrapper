@@ -55,8 +55,14 @@ Docker image includes it.
 
 The home screen works with a mouse, touch or the keyboard alone (`Tab`, arrow
 keys, `Enter`, `Escape`, `Delete` to remove a file). Animations follow the system
-setting for reduced motion. The language, theme and animations can be changed in
-**Settings** (`Ctrl+,`); a new language applies after a restart.
+setting for reduced motion.
+
+**Settings** (`Ctrl+,`) are divided into sections: appearance, output files,
+FFmpeg, graphics card, updates and diagnostics. The list on the left shows the
+current value of each, for example the version of FFmpeg or the graphics card that
+passed the test. `Up` and `Down` move between sections, `Tab` enters the open one.
+Another FFmpeg is checked as soon as it is chosen. A new language applies after a
+restart.
 
 ## Expert mode: detailed control of a batch
 
