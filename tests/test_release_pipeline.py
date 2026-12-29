@@ -1,6 +1,7 @@
 """Environment, inventory and orchestration failures must stop release packaging."""
 import json
 import os
+import platform
 import subprocess
 from types import SimpleNamespace
 
@@ -132,6 +133,7 @@ def test_glibc_audit_uses_the_frozen_loader_path_for_bundled_dependencies(tmp_pa
 
 @pytest.fixture
 def pipeline(tmp_path, monkeypatch):
+    platform.uname()  # Windows answers through a subprocess. Python keeps the answer, so ask before run() is replaced.
     root = tmp_path / 'checkout with spaces'
     root.mkdir()
     (root / 'pyproject.toml').write_text('[project]\nversion = "0.1.0"\n')
