@@ -4,10 +4,11 @@ Pattern: Dropset, "Subscription Tabs Switch" (open-ui 1912069618). The list and 
 the page stay in place. The pressed label answers in the first frame, its marker lights up where
 it is while the old one goes out, and the page arrives from the side of its place in the list.
 """
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QButtonGroup,
     QFrame,
     QScrollArea,
@@ -151,6 +152,16 @@ class SectionRail(QScrollArea):
         return super().eventFilter(watched, event)
 
 
+def release_outside(content):
+    """Let go of the pressed button without a click. ``setDown`` is not enough: the next move presses it again."""
+    away = QPointF(-10_000, -10_000)
+    for button in content.findChildren(QAbstractButton):
+        if button.isDown():
+            QApplication.sendEvent(button, QMouseEvent(
+                QEvent.Type.MouseButtonRelease, away, away, Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier))
+
+
 class SectionPages(QWidget):
     """One scrollable page at a time. A new page is live from its first frame."""
 
@@ -168,6 +179,9 @@ class SectionPages(QWidget):
         page.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         page.setWidget(content)
         QScroller.grabGesture(page.viewport(), QScroller.ScrollerGestureType.TouchGesture)
+        # The page follows the finger, so the finger is often still on the same button when it is lifted.
+        QScroller.scroller(page.viewport()).stateChanged.connect(
+            lambda state: release_outside(content) if state == QScroller.State.Dragging else None)
         page.hide()
         self.pages[key] = page
         return page

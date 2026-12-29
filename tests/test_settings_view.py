@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QScroller
 from test_home import real_font, wait  # noqa: F401 - shared pytest fixture
 
 from media_wrapper import i18n
@@ -103,11 +103,17 @@ def test_touch_scrolls_a_long_section_without_pressing_anything(settings):
     wait(app, lambda: settled(view.pages.arrival))
     app.processEvents()
     page, checked = view.pages.pages['gpu'], view.test_gpu.isChecked()
-    assert page.verticalScrollBar().maximum() > 0
-    start = view.test_gpu.mapTo(window, view.test_gpu.rect().center())
-    touch(window, device, start, start - QPoint(0, 120))
-    wait(app, lambda: page.verticalScrollBar().value() > 0, 2)
-    assert view.test_gpu.isChecked() is checked
+    bar, scroller = page.verticalScrollBar(), QScroller.scroller(page.viewport())
+    assert bar.maximum() > 0
+    # After a short way the page has kept up with the finger, which is lifted over the same switch.
+    for way in (40, 120):
+        start = view.test_gpu.mapTo(window, view.test_gpu.rect().center())
+        touch(window, device, start, start - QPoint(0, way))
+        wait(app, lambda: bar.value() > 0, 2)
+        assert view.test_gpu.isChecked() is checked and not view.test_gpu.isDown(), way
+        scroller.stop()
+        bar.setValue(0)
+        app.processEvents()
 
 
 @pytest.mark.parametrize('settings', ['en', 'ru'], indirect=True)
