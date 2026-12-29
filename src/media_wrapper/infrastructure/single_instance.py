@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QDeadlineTimer, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 _LIMIT = 1_048_576
@@ -33,7 +33,11 @@ def send_to_running(name: str, paths: tuple[str, ...], timeout: int = 1000) -> b
         # Windows lets only the foreground process (this one) pass the focus on.
         ctypes.windll.user32.AllowSetForegroundWindow(-1)
     socket.write(json.dumps(list(paths)).encode('utf-8') + b'\n')
-    delivered = socket.waitForBytesWritten(timeout) and socket.waitForReadyRead(timeout)
+    # The answer can arrive during any wait, and waitForReadyRead reports only what is new: look at the data.
+    deadline = QDeadlineTimer(timeout)
+    while not socket.canReadLine() and socket.waitForReadyRead(max(0, deadline.remainingTime())):
+        pass
+    delivered = socket.canReadLine()
     socket.disconnectFromServer()
     return delivered
 

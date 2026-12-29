@@ -105,7 +105,8 @@ def test_window_name_needs_no_account_name(tmp_path, monkeypatch):
     assert server_name(tmp_path) == server_name(tmp_path)
 
 
-def test_later_launch_hands_its_files_to_the_open_window(tmp_path):
+@pytest.mark.parametrize('answered_early', [False, True])
+def test_later_launch_hands_its_files_to_the_open_window(tmp_path, answered_early):
     import json
     import subprocess
     import sys
@@ -117,10 +118,21 @@ def test_later_launch_hands_its_files_to_the_open_window(tmp_path):
     received = []
     server.opened.connect(received.append)
     paths = file_arguments(['--flag', str(tmp_path / 'клип 1.mkv')])
-    script = ('import json, sys; from PySide6.QtCore import QCoreApplication; app = QCoreApplication([]); '
-              'from media_wrapper.infrastructure.single_instance import send_to_running; '
-              'sys.exit(0 if send_to_running(sys.argv[1], tuple(json.loads(sys.argv[2])), 5000) else 3)')
-    launch = subprocess.Popen([sys.executable, '-c', script, name, json.dumps(paths)])
+    # On a busy computer the answer is already there before the launch starts to wait for it.
+    script = '''if True:
+        import json, sys
+        from PySide6.QtCore import QCoreApplication
+        from media_wrapper.infrastructure import single_instance
+        class Early(single_instance.QLocalSocket):
+            def write(self, data):
+                super().write(data)
+                assert self.waitForReadyRead(5000)
+        if sys.argv[3] == 'True':
+            single_instance.QLocalSocket = Early
+        app = QCoreApplication([])
+        sys.exit(0 if single_instance.send_to_running(sys.argv[1], tuple(json.loads(sys.argv[2])), 5000) else 3)
+    '''
+    launch = subprocess.Popen([sys.executable, '-c', script, name, json.dumps(paths), str(answered_early)])
     try:
         wait(app, lambda: launch.poll() is not None, 20)
     finally:
