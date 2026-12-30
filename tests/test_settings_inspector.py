@@ -1,6 +1,10 @@
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QStandardItem
 from PySide6.QtWidgets import QApplication
+from shiboken6 import getAllValidWrappers
 from test_draft import draft_pair
 
+from media_wrapper.domain.capabilities import BuildCapabilities, CapabilityReport
 from media_wrapper.domain.draft import EditScope
 from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.remux import Container
@@ -49,5 +53,22 @@ def test_stream_change_is_explicitly_per_file(tmp_path):
     inspector.tracks.cellWidget(0, 1).setCurrentIndex(0)
     assert seen == [(b.id, ((3, 'omit'),))]
     assert a.options[draft.operation].request.tracks == ((0, 'copy'),)
+    inspector.close()
+    app.processEvents()
+
+
+def test_list_rows_leave_no_python_wrappers_behind(tmp_path):
+    """A wrapper of a removed row can later stand in for an event at the same address and crash the program."""
+    app = QApplication.instance() or QApplication([])
+    draft, _outputs = draft_pair(tmp_path)
+    draft.operation = MediaOperation.COMPRESS
+    inspector = SettingsInspector()
+    inspector.render(draft, CapabilityReport(BuildCapabilities('', '', frozenset({'libx264', 'aac'})), ()), {})
+    video, hardware = inspector.fields['video_encoder'].control, inspector.fields['hardware_mode'].control
+    enabled = {combo.itemData(row): bool(combo.model().index(row, 0).flags() & Qt.ItemFlag.ItemIsEnabled)
+               for combo in (video, hardware) for row in range(combo.count())}
+    assert enabled['copy'] and enabled['libx264'] and not enabled['libx265']
+    assert enabled['CPU'] and not enabled['GPU']
+    assert not [wrapper for wrapper in getAllValidWrappers() if isinstance(wrapper, QStandardItem)]
     inspector.close()
     app.processEvents()

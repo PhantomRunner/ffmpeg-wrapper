@@ -199,3 +199,30 @@ def test_preset_window_edits_the_catalog(monkeypatch, tmp_path):
     assert not window.named_presets
     dialog.close()
     window.close()
+
+
+def test_a_closed_preset_window_is_deleted_even_during_a_change(monkeypatch, tmp_path):
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+    from shiboken6 import isValid
+    from test_draft_controller import wait
+
+    from media_wrapper.ui.flat_main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(MainWindow, 'detect', lambda self: None)
+    window = MainWindow(preset_repository=PresetRepository(tmp_path / 'presets.json'))
+    window.show()
+    wait(app, lambda: not window.controller.busy)
+    window.manage_presets()
+    dialog, = window._dialogs
+    dialog.listing.setCurrentRow(0)
+    name, = dialog.selected_names()
+    favorite = window.available_presets()[name].favorite
+    dialog.favorite()
+    dialog.close()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not window._dialogs and not isValid(dialog)
+    wait(app, lambda: not window.controller.busy)
+    assert window.available_presets()[name].favorite is not favorite
+    window.close()

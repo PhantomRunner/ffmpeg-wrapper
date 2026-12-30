@@ -3,6 +3,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QListView, QStyle, QWidget
 
 
+# QStandardItem keeps its flags under this role.
+ITEM_FLAGS_ROLE = Qt.ItemDataRole.UserRole - 1
+
+
 class ReadableComboBox(QComboBox):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -19,6 +23,15 @@ class ReadableComboBox(QComboBox):
         self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.setMinimumContentsLength(8)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_row_enabled(self, row: int, enabled: bool) -> None:
+        """Write the flags as data, because ``model().item(row)`` must not be used here.
+
+        It leaves a Python wrapper of the item behind. After the row is removed, Qt can put an event at the
+        same address, PySide passes the old wrapper to an event filter, and the program crashes.
+        """
+        flags = Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled if enabled else Qt.ItemFlag.NoItemFlags
+        self.setItemData(row, flags.value, ITEM_FLAGS_ROLE)
 
     def showPopup(self) -> None:
         view = self.view()

@@ -647,9 +647,9 @@ class SettingsInspector(QWidget):
                     for index in range(control.count()):
                         value = control.itemData(index)
                         available = value not in ENCODERS or value in capabilities.build.encoders
-                        control.model().item(index).setEnabled(available)
+                        control.set_row_enabled(index, available)
                 hardware = self.fields['hardware_mode'].control
-                hardware.model().item(hardware.findData('GPU')).setEnabled(bool(capabilities.working()))
+                hardware.set_row_enabled(hardware.findData('GPU'), bool(capabilities.working()))
             quality_supported = encoder in ('libx264', 'libx265', 'libsvtav1', 'libaom-av1', 'libvpx-vp9', MIXED)
             self.fields['crf'].control.setEnabled(quality_supported)
             self.fields['crf'].show_error('Choose an encoder with quality control, or use Encoder default.'

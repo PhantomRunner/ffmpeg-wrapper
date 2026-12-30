@@ -547,7 +547,6 @@ class MainWindow(QMainWindow):
         dialog = QDialog(self)
         dialog.setWindowTitle(title)
         dialog.resize(760, 500)
-        self.color(dialog)
         layout = QVBoxLayout(dialog)
         editor = QTextEdit()
         editor.setReadOnly(True)
@@ -557,11 +556,16 @@ class MainWindow(QMainWindow):
         copy = ActionButton('Copy')
         copy.clicked.connect(lambda: QApplication.clipboard().setText(editor.toPlainText()))
         layout.addWidget(copy)
+        self.show_dialog(dialog)
+        return dialog
+
+    def show_dialog(self, dialog):
+        """Show a dialog beside the window. It is forgotten and deleted when it closes."""
+        self.color(dialog)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.finished.connect(lambda _result: self._dialogs.remove(dialog) if dialog in self._dialogs else None)
+        dialog.finished.connect(lambda _result: self._dialogs.remove(dialog))
         self._dialogs.append(dialog)
         dialog.show()
-        return dialog
 
     def show_issues(self, action=None):
         result = self.controller.preparation
@@ -1016,10 +1020,7 @@ class MainWindow(QMainWindow):
         self.controller.service('presets', lambda: self.preset_repository.save(preset, overwrite), self.presets_loaded, self.presets_failed)
 
     def manage_presets(self):
-        dialog = PresetDialog(self)
-        self.color(dialog)
-        self._dialogs.append(dialog)
-        dialog.show()
+        self.show_dialog(PresetDialog(self))
 
     def available_presets(self):
         return factory_presets() | self.named_presets

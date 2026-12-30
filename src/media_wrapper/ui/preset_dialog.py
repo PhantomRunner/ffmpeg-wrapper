@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QVBoxLayout,
 )
+from shiboken6 import isValid
 
 from media_wrapper.domain.named_presets import factory_presets
 from media_wrapper.i18n import t
@@ -98,13 +99,15 @@ class PresetDialog(QDialog):
 
     def _updated(self, values):
         self.window.presets_loaded(values)
-        self.refresh()
+        if isValid(self):  # Closing deletes the dialog, also while a change is being written.
+            self.refresh()
 
-    def _show_error(self, message):
-        self.message.setText(t(message))
+    def _show_message(self, message):
+        if isValid(self):
+            self.message.setText(t(message))
 
     def _perform(self, action, on_error=None):
-        self.window.controller.service('presets', action, self._updated, on_error or self._show_error)
+        self.window.controller.service('presets', action, self._updated, on_error or self._show_message)
 
     def apply(self):
         if len(names := self.selected_names()) == 1:
@@ -179,7 +182,7 @@ class PresetDialog(QDialog):
                     QMessageBox.question(self, 'Replace presets', message) == QMessageBox.StandardButton.Yes):
                 self._perform(lambda: self.repository.import_presets(path, True))
             else:
-                self._show_error(message)
+                self._show_message(message)
 
         self._perform(lambda: self.repository.import_presets(path), conflict)
 
@@ -188,4 +191,4 @@ class PresetDialog(QDialog):
         filename, _ = QFileDialog.getSaveFileName(self, 'Export selected presets', 'media-presets.json', 'JSON (*.json)')
         if filename:
             self.window.controller.service('preset export', lambda: self.repository.export_presets(Path(filename), names),
-                                           lambda _result: self.message.setText(t('Saved presets: {path}', path=filename)), self.message.setText)
+                                           lambda _result: self._show_message(t('Saved presets: {path}', path=filename)), self._show_message)
