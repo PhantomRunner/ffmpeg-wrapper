@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QScroller
 from test_home import real_font, wait  # noqa: F401 - shared pytest fixture
@@ -93,6 +93,65 @@ def test_touch_opens_a_section_and_changes_what_is_in_it(settings):
     tap(view.source.buttons['folder'])
     wait(app, lambda: view.folder.isVisible() and settled(view.folder_reveal.openness), 2)
     assert view.folder.visibleRegion().boundingRect().height() == view.folder.height()
+
+
+@pytest.mark.parametrize('height', [600, 900])  # The section scrolls in the first and fits in the second.
+def test_every_quick_tap_counts(settings, height):
+    app, window, _ = settings
+    view, device = window.settings_view, QTest.createTouchDevice()
+    window.resize(1100, height)
+    app.processEvents()
+    page, target = view.pages.pages['appearance'], view.remember_window
+    page.ensureWidgetVisible(target)
+    app.processEvents()
+    assert (page.verticalScrollBar().maximum() > 0) is (height == 600)
+    changes, before, interval = [], target.isChecked(), QApplication.doubleClickInterval()
+    target.toggled.connect(changes.append)
+    for _ in range(4):
+        touch(window, device, target.mapTo(window, target.rect().center()))
+        assert not target.isDown()
+    assert changes == [not before, before, not before, before]
+    assert QApplication.doubleClickInterval() == interval > 0
+
+
+def test_a_quick_second_touch_still_scrolls(settings):
+    app, window, _ = settings
+    view, device = window.settings_view, QTest.createTouchDevice()
+    window.resize(1100, 600)
+    app.processEvents()
+    page, target = view.pages.pages['appearance'], view.remember_window
+    page.ensureWidgetVisible(target)
+    app.processEvents()
+    bar, before = page.verticalScrollBar(), target.isChecked()
+    start, place = target.mapTo(window, target.rect().center()), bar.value()
+    touch(window, device, start)
+    touch(window, device, start, start + QPoint(0, 60))
+    wait(app, lambda: bar.value() < place, 2)
+    QScroller.scroller(page.viewport()).stop()
+    assert target.isChecked() is not before and not target.isDown()
+    assert QApplication.doubleClickInterval() > 0
+
+
+def test_a_mouse_double_click_reaches_the_section_as_one(settings):
+    app, window, _ = settings
+    view = window.settings_view
+    window.resize(1100, 600)
+    app.processEvents()
+    page, target = view.pages.pages['appearance'], view.remember_window
+    page.ensureWidgetVisible(target)
+    app.processEvents()
+    seen = []
+
+    class Seen(QObject):
+        def eventFilter(self, _watched, event):
+            if event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+                seen.append(event.type())
+            return False
+
+    seer = Seen()
+    target.installEventFilter(seer)
+    QTest.mouseDClick(target, Qt.MouseButton.LeftButton)
+    assert seen[-1] == QEvent.Type.MouseButtonDblClick
 
 
 def test_touch_scrolls_a_long_section_without_pressing_anything(settings):
@@ -406,8 +465,6 @@ def colored(window, scheme):
 def test_touch_chooses_a_palette_and_the_window_stays_usable(settings):
     app, window, _ = settings
     view, device, wash = window.settings_view, QTest.createTouchDevice(), window.theme_wash
-    # The whole section must fit: in one that scrolls, QScroller takes a second tap within 400 ms.
-    window.resize(1100, 800)
     view.theme.choose('dark')
     wait(app, lambda: settled(wash.growth))
     pinned = [button.mapTo(window, QPoint()) for button in view.palette_row.buttons.values()]

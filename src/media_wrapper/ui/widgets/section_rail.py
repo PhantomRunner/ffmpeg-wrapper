@@ -179,12 +179,19 @@ class SectionPages(QWidget):
         page.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         page.setWidget(content)
         QScroller.grabGesture(page.viewport(), QScroller.ScrollerGestureType.TouchGesture)
-        # The page follows the finger, so the finger is often still on the same button when it is lifted.
-        QScroller.scroller(page.viewport()).stateChanged.connect(
-            lambda state: release_outside(content) if state == QScroller.State.Dragging else None)
+        QScroller.scroller(page.viewport()).stateChanged.connect(lambda state: self._touched(content, state))
         page.hide()
         self.pages[key] = page
         return page
+
+    @staticmethod
+    def _touched(content, state):
+        # QScroller keeps double clicks from the page, so a quick second tap must arrive as a press.
+        # The state changes before Qt decides which of the two it is; -1 is the interval of the system.
+        QApplication.setDoubleClickInterval(0 if state == QScroller.State.Pressed else -1)
+        # The page follows the finger, so the finger is often still on the same button when it is lifted.
+        if state == QScroller.State.Dragging:
+            release_outside(content)
 
     def show_page(self, key):
         if key == self.current:
