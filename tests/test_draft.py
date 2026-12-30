@@ -16,21 +16,22 @@ def draft_pair(tmp_path):
     for item, index in zip(items, (0, 3), strict=True):
         media = MediaFile(item.path, streams=(MediaStream(index, 'video', 'h264'),))
         draft.inspected(InspectionRecord(item.path, InspectionStatus.COMPLETED, media))
-    return draft, items
+    draft.scope = EditScope.INCLUDED
+    return draft, tuple(draft.outputs.values())
 
 
 def test_scope_selection_inclusion_and_field_patch_are_independent(tmp_path):
     draft, (a, b) = draft_pair(tmp_path)
     draft.operation = MediaOperation.COMPRESS
-    draft.selected = (a.id,)
+    draft.selected_outputs = (a.id,)
     draft.patch('crf', 29)
     assert [i.options[draft.operation].request.crf for i in (a, b)] == [29, 29]
-    draft.include(a.id, False)
+    draft.include_output(a.id, False)
     draft.scope = EditScope.SELECTED
     draft.patch('crf', 20)
     draft.scope = EditScope.INCLUDED
     assert draft.value('crf') == 29
-    draft.include(a.id, True)
+    draft.include_output(a.id, True)
     assert draft.value('crf') is MIXED
     before = a.options[draft.operation].request
     draft.patch('audio_bitrate', 192000)
@@ -44,7 +45,8 @@ def test_scope_selection_inclusion_and_field_patch_are_independent(tmp_path):
 
 
 def test_empty_scope_removed_probe_and_duplicate_import(tmp_path):
-    draft, (a, b) = draft_pair(tmp_path)
+    draft, _ = draft_pair(tmp_path)
+    a, b = draft.items.values()
     assert not draft.add((a.path,))
     draft.scope = EditScope.SELECTED
     revision = draft.revision

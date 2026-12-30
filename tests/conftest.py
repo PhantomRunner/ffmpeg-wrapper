@@ -5,6 +5,7 @@ from dataclasses import replace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +18,7 @@ from media_wrapper.domain.operations import (
 )
 from media_wrapper.domain.remux import Container
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import resolve
+from media_wrapper.infrastructure.ffmpeg.command_builder import build_passes
 
 
 @pytest.fixture(autouse=True)
@@ -52,3 +54,11 @@ def video_sample(sample, tmp_path):
                    check=True, capture_output=True, timeout=15)
     return binaries, replace(plan, media=MediaService(binaries).inspect(source))
 
+
+def add_job(queue, plan, binaries):
+    record, = queue.add_many((plan,), binaries)
+    return record
+
+
+def build_command(ffmpeg, plan, available_encoders=frozenset()):
+    return build_passes(ffmpeg, plan, available_encoders, Path('passlog'))[0]

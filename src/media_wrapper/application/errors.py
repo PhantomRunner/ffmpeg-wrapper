@@ -2,16 +2,10 @@
 import json
 import logging
 import subprocess
-from collections.abc import Callable
-from functools import wraps
-from typing import ParamSpec, TypeVar
 
-from media_wrapper.domain.inspection import OperationCancelled
 from media_wrapper.i18n import t
 
 logger = logging.getLogger(__name__)
-P = ParamSpec('P')
-T = TypeVar('T')
 
 
 class ApplicationError(Exception):
@@ -47,21 +41,6 @@ def normalize_error(operation: str, error: Exception) -> ApplicationError:
         if isinstance(cause, subprocess.CalledProcessError) and cause.stderr:
             details += f'\nProcess stderr: {cause.stderr}'
     return ApplicationError(t('{operation} failed. {advice}', operation=t(operation), advice=advice), details)
-
-
-def use_case(operation: str) -> Callable[[Callable[P, T]], Callable[P, T]]:
-    """Keep service exceptions stable without swallowing their original causes."""
-    def decorate(function: Callable[P, T]) -> Callable[P, T]:
-        @wraps(function)
-        def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
-            try:
-                return function(*args, **kwargs)
-            except (ApplicationError, OperationCancelled):
-                raise
-            except Exception as error:
-                raise normalize_error(operation, error) from error
-        return wrapped
-    return decorate
 
 
 def report_failure(operation: str, error: Exception) -> str:

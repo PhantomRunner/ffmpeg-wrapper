@@ -23,9 +23,10 @@ from media_wrapper.domain.goals import (
     is_already_compact,
     main_video,
 )
+from media_wrapper.domain.tasks import TaskStatus
 from media_wrapper.i18n import duration, file_size, number, t, tn
 from media_wrapper.ui.home_session import TODO
-from media_wrapper.ui.theme import theme_colors
+from media_wrapper.ui.theme import set_style_property, theme_colors
 from media_wrapper.ui.theme.icons import icon
 from media_wrapper.ui.theme.tokens import PADDING, SPACING
 from media_wrapper.ui.widgets.choice_row import ChoiceRow
@@ -42,7 +43,7 @@ def goals():
     return (
         Goal('store', t('Compress for storage'), t('Much smaller files that still look good'), 'compress'),
         Goal('edit', t('Prepare for editing'), t('Opens in DaVinci Resolve, Premiere and others'), 'video'),
-        Goal('chat', t('Send in a chat'), t('Fits the size limit of Discord or Telegram'), 'upload'),
+        Goal('chat', t('Send in a chat'), t('Fits the size limit of Discord or Telegram'), 'import'),
         Goal('mp4', t('MP4 that opens anywhere'), t('For phones, TVs, browsers and websites'), 'play'),
     )
 
@@ -74,11 +75,6 @@ def goal_error_text(error):
     return {'no_video': t('There is no video in this file. Audio files can be converted in expert mode.'),
             'unknown_duration': t('The length of this recording is unknown. Choose “MP4 that opens anywhere” first, then send the result.'),
             }[error.code]
-
-
-def refresh_style(widget):
-    widget.style().unpolish(widget)
-    widget.style().polish(widget)
 
 
 class DropZone(QFrame):
@@ -118,7 +114,7 @@ class DropZone(QFrame):
 
     def recolor(self):
         colors = theme_colors(self.window().property('themeResolved'))
-        self.picture.setPixmap(icon('upload', 40, colors['accent']).pixmap(40, 40))
+        self.picture.setPixmap(icon('import', 40, colors['accent']).pixmap(40, 40))
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
@@ -224,9 +220,7 @@ class FileRow(QFrame):
         if self.status.text() != text:
             self.status.setText(text)
         self.status.setVisible(bool(text))
-        if self.status.property('tone') != tone:
-            self.status.setProperty('tone', tone)
-            refresh_style(self.status)
+        set_style_property(self.status, 'tone', tone)
         done = state.kind == 'done'
         self.play.setVisible(done)
         self.folder.setVisible(done)
@@ -671,9 +665,7 @@ class HomePage(QWidget):
                 summary, tone = t(session.message), 'problem'
         self.summary.setText(summary)
         self.summary.setAccessibleName(summary)
-        if self.summary.property('tone') != tone:
-            self.summary.setProperty('tone', tone)
-            refresh_style(self.summary)
+        set_style_property(self.summary, 'tone', tone)
         if secondary:
             self.secondary.setText(secondary)
             self.secondary.setAccessibleName(secondary)
@@ -693,7 +685,6 @@ class HomePage(QWidget):
         return tn('Prepare {n} file', 'Prepare {n} files', count)
 
     def _result_summary(self):
-        from media_wrapper.domain.tasks import TaskStatus
         records = self.session.records
         done = sum(record.status == TaskStatus.COMPLETED for record in records)
         failed = sum(record.status == TaskStatus.FAILED for record in records)
@@ -728,9 +719,7 @@ class HomePage(QWidget):
                                          QBoxLayout.Direction.LeftToRight)
 
     def _highlight(self, active):
-        if self.zone.property('active') != active:
-            self.zone.setProperty('active', active)
-            refresh_style(self.zone)
+        set_style_property(self.zone, 'active', active)
 
     def dragEnterEvent(self, event):
         if any(url.isLocalFile() for url in event.mimeData().urls()):

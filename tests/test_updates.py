@@ -243,7 +243,7 @@ def test_later_hides_the_bar_on_every_page(updating):
     state.check()
     wait(app, lambda: state.state == 'ready')
     window.update_bar.later.click()
-    for route in window.shell.routes:
+    for route in window.shell.widgets:
         window.shell.set_page(route)
         assert not window.update_bar.isVisible()
     assert state.state == 'ready' and window.restart_command is None

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from media_wrapper.domain.inspection import InspectionStatus
 from media_wrapper.i18n import t, tn
 from media_wrapper.ui.inspection_presenter import duration_text, size_text
+from media_wrapper.ui.theme import theme_colors
 
 _ROOT = QModelIndex()
 
@@ -178,9 +179,7 @@ class SourceTreeModel(QAbstractItemModel):
             color = {'Ready': 'success', 'Added to queue': 'processing', 'Warning': 'warning', 'Error': 'error',
                      'Unsupported / probe failed': 'error'}.get(state)
             if color and self._view_parent:
-                palette = self._view_parent.window().property('themeStatusColors') or {}
-                if color in palette:
-                    return QColor(palette[color])
+                return QColor(theme_colors(self._view_parent.window().property('themeResolved'))[color])
         if role == self.SORT_ROLE and index.column() == 0:
             return self._check_state(item.id, output).value
         if role == self.SORT_ROLE:
@@ -319,7 +318,7 @@ class SourceTree(QWidget):
 
     def _selection(self, *_):
         self._selected = tuple(index.data(SourceTreeModel.ID_ROLE) for index in self.table.selectionModel().selectedRows())
-        self.selection_changed.emit(self.selected_ids())
+        self.selection_changed.emit(self.selected_output_ids())
 
     def _focus(self, index, _previous):
         if not index.isValid():
@@ -379,7 +378,7 @@ class SourceTree(QWidget):
         self.empty.setVisible(not visible)
         self.table.setVisible(visible)
         if structural:
-            self.selection_changed.emit(self.selected_ids())
+            self.selection_changed.emit(self.selected_output_ids())
 
     def dragEnterEvent(self, event):
         if event.mimeData().urls() and all(url.isLocalFile() for url in event.mimeData().urls()):

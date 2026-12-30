@@ -1,6 +1,5 @@
 """Atomic, locked local named presets; legacy profile exports remain unchanged."""
 from dataclasses import replace
-from pathlib import Path
 
 from media_wrapper.domain.named_presets import (
     factory_presets,
@@ -52,16 +51,6 @@ class PresetRepository:
                 presets.pop(name, None)
             return self._write(presets)
 
-    def rename(self, old, new):
-        new = new.strip()
-        with document_lock(self.path):
-            presets = self._read()
-            if old not in presets or new in presets:
-                raise ValueError('The old preset is missing or the new name already exists')
-            preset = presets.pop(old)
-            presets[new] = replace(preset, name=new)
-            return self._write(presets)
-
     def edit(self, old, updated_preset):
         preset = parse_named_preset(preset_payload(updated_preset))
         with document_lock(self.path):
@@ -111,22 +100,16 @@ class PresetRepository:
             factory = factory_presets()
             return self._write({name: preset for name, preset in self._read().items() if name not in factory})
 
-    def export_presets(self, path, names=()):
-        path = Path(path)
-        user_presets = self.read()
-        catalog = factory_presets() | user_presets
-        names = tuple(names)
+    def export_presets(self, path, names):
+        catalog = factory_presets() | self.read()
         if any(name not in catalog for name in names):
             raise ValueError('Choose existing presets to export')
-        selection = {name: catalog[name] for name in names} if names else user_presets
-        if not selection:
-            raise ValueError('Choose at least one preset to export')
         if path.resolve() == self.path.resolve():
             raise ValueError('Choose an export file outside the application preset store')
-        SettingsRepository(path).write(self._document(selection))
+        SettingsRepository(path).write(self._document({name: catalog[name] for name in names}))
 
     def import_presets(self, path, replace_existing=False):
-        incoming = named_presets_document(read_document(Path(path)))
+        incoming = named_presets_document(read_document(path))
         if len([preset for preset in incoming.values() if preset.default]) > 1:
             raise ValueError('The imported catalog must define at most one default preset')
         with document_lock(self.path):

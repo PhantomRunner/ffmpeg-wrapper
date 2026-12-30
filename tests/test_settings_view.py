@@ -32,7 +32,7 @@ SECTIONS = ['appearance', 'files', 'ffmpeg', 'gpu', 'updates', 'diagnostics']
 
 
 def report(**states):
-    build = BuildCapabilities(('ffmpeg', 1, 1, ''), 'ffmpeg version 8.0', 'configuration: --enable-gpl', frozenset({'libx264'}), ())
+    build = BuildCapabilities('ffmpeg version 8.0', 'configuration: --enable-gpl', frozenset({'libx264'}))
     return CapabilityReport(build, tuple(EncoderCapability(name, True, state) for name, state in states.items()))
 
 
@@ -320,7 +320,7 @@ def test_saved_choices_are_shown_and_survive_unchanged(settings):
     stored = replace(WorkbenchPreferences(), theme='black', palette='amber', language='ru', motion='full', remember_window=False, auto_number=True,
                      output_folder='D:/Results', naming_template='{stem}_{index}', gpu_tests=False, gpu_device='/dev/dri/renderD129',
                      log_level='WARNING', binary_mode='bundled', binary_directory='D:/portable/bin', expert=True, route='settings')
-    other = MainWindow(settings_service=SimpleNamespace(load=lambda: stored, warning='', save=lambda _: '', loaded_version=2))
+    other = MainWindow(settings_service=SimpleNamespace(load=lambda: stored, warning='', save=lambda _: ''))
     current = other.preferences()
     for name in ('theme', 'palette', 'language', 'motion', 'remember_window', 'auto_number', 'output_folder', 'naming_template', 'gpu_tests',
                  'gpu_device', 'log_level', 'binary_mode', 'binary_directory'):

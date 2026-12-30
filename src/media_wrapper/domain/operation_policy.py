@@ -34,6 +34,7 @@ QUALITY_MAX = {'libx264': 51, 'libx265': 51, 'libsvtav1': 63, 'libaom-av1': 63, 
                **{name: 63 if codec == 'av1' else 51 for name, codec in GPU_ENCODERS.items()}}
 BITRATE_ENCODERS = frozenset({'aac', 'libopus', 'libmp3lame', *QUALITY_MAX})
 SPEED_PRESET_ENCODERS = frozenset({'libx264', 'libx265'})
+SPEED_PRESETS = ('ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow')
 CODEC_PROFILES = {
     'dnxhd': frozenset({'dnxhr_lb', 'dnxhr_sq', 'dnxhr_hq', 'dnxhr_hqx', 'dnxhr_444'}),
     'prores_ks': frozenset({'proxy', 'lt', 'standard', 'hq', '4444', '4444xq'}),
@@ -126,8 +127,7 @@ def _validate_profile(stream: MediaStream, profile: EncodingProfile) -> None:
     ):
         fail(ValidationCode.OPTION, 'Unsupported constant quality value or a conflicting bitrate')
     if profile.preset is not None and (
-        profile.encoder not in SPEED_PRESET_ENCODERS
-        or profile.preset not in {'ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow'}
+        profile.encoder not in SPEED_PRESET_ENCODERS or profile.preset not in SPEED_PRESETS
     ):
         fail(ValidationCode.OPTION, 'Unsupported encoder speed preset')
     audio_quality = {'aac': range(1, 6), 'libmp3lame': range(10)}

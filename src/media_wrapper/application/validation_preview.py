@@ -8,11 +8,7 @@ from media_wrapper.domain.operations import PlanValidationError
 
 @dataclass(frozen=True)
 class FileValidation:
-    source: Path | None
     destination: Path | None
-    container: str
-    operation: str
-    streams: tuple[str, ...] = ()
     error: str = ''
     field: str = ''
     advice: str = ''
@@ -24,7 +20,7 @@ class FileValidation:
         return not self.error
 
 
-def blocked(source: Path, destination: Path | None, container: str, operation: str, error: Exception) -> FileValidation:
+def blocked(destination: Path | None, error: Exception) -> FileValidation:
     cause = error
     while cause.__cause__ is not None:
         cause = cause.__cause__
@@ -38,4 +34,4 @@ def blocked(source: Path, destination: Path | None, container: str, operation: s
         'settings': 'Review the reported setting and selected FFmpeg build, then validate again.',
     }[field]
     message = str(cause) if isinstance(cause, (ValueError, OSError)) else str(normalize_error('Validation', error))
-    return FileValidation(source, destination, container, operation, error=message, field=field, advice=advice)
+    return FileValidation(destination, error=message, field=field, advice=advice)

@@ -1,6 +1,5 @@
 """Wrap the verified native one-folder payload with the pinned Inno Setup compiler."""
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -10,7 +9,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from distribution_common import artifact_name, project_version, verify_manifest
+from distribution_common import artifact_name, project_version, sha256, verify_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,16 +26,14 @@ def prepare_compiler(directory, pin, *, download=True):
                 temporary = Path(stream.name)
                 with urllib.request.urlopen(pin['url'], timeout=60) as response:
                     shutil.copyfileobj(response, stream)
-            with temporary.open('rb') as stream:
-                if hashlib.file_digest(stream, 'sha256').hexdigest() != pin['sha256']:
-                    raise ValueError('Downloaded Inno Setup checksum differs from its pin')
+            if sha256(temporary) != pin['sha256']:
+                raise ValueError('Downloaded Inno Setup checksum differs from its pin')
             os.link(temporary, installer)
         finally:
             if temporary:
                 temporary.unlink(missing_ok=True)
-    with installer.open('rb') as stream:
-        if hashlib.file_digest(stream, 'sha256').hexdigest() != pin['sha256']:
-            raise ValueError('Cached Inno Setup checksum differs from its pin; existing file preserved')
+    if sha256(installer) != pin['sha256']:
+        raise ValueError('Cached Inno Setup checksum differs from its pin; existing file preserved')
     compiler = directory / 'compiler/ISCC.exe'
     if not compiler.is_file():
         subprocess.run([str(installer), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS',
@@ -106,9 +103,7 @@ def main():
     subprocess.run(compiler_arguments(compiler, args.bundle, output_dir, name, version, icon), check=True)
     if not output.is_file():
         raise SystemExit('Compiler succeeded without producing the expected installer')
-    with output.open('rb') as stream:
-        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-    checksum.write_text(f'{digest}  {output.name}\n', encoding='utf-8')
+    checksum.write_text(f'{sha256(output)}  {output.name}\n', encoding='utf-8')
     metadata.write_text(json.dumps({'payload': info, 'installer_tool': pin, 'signed': False}, indent=2), encoding='utf-8')
     print(output)
 

@@ -5,7 +5,7 @@ from media_wrapper.application.draft_service import (
     prepare_draft,
     snapshot_draft,
 )
-from media_wrapper.domain.draft import DraftState
+from media_wrapper.domain.draft import DraftState, EditScope
 from media_wrapper.domain.inspection import InspectionRecord, InspectionStatus
 from media_wrapper.domain.operations import MediaOperation
 
@@ -13,6 +13,7 @@ from media_wrapper.domain.operations import MediaOperation
 def prepared_sources(sample, tmp_path):
     binaries, plan = sample
     draft = DraftState()
+    draft.scope = EditScope.INCLUDED
     second = tmp_path / 'second.wav'
     second.write_bytes(plan.media.path.read_bytes())
     items = draft.add((plan.media.path, second, tmp_path / 'missing.wav'))

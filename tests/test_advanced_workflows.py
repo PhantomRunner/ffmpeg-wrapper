@@ -5,6 +5,8 @@ from dataclasses import replace
 
 import pytest
 from PySide6.QtWidgets import QApplication
+from conftest import build_command
+
 from test_operation_task import wait
 
 from media_wrapper.application.conversion_service import conversion_plan
@@ -30,7 +32,6 @@ from media_wrapper.domain.operations import (
 from media_wrapper.domain.profile_document import parse_profile, profile_payload
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskRecord, TaskStatus
-from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
 from media_wrapper.infrastructure.json_documents import read_document, write_document
 
 
@@ -80,13 +81,13 @@ def test_custom_options_cannot_override_safety(text):
 def test_custom_options_in_preview_and_direct_plan_validation(sample):
     binaries, plan = sample
     plan = replace(plan, custom_options=parse_custom_options('-threads 2 -max_muxing_queue_size 1024'))
-    command = CommandBuilder().build(binaries.ffmpeg, plan)
+    command = build_command(binaries.ffmpeg, plan)
     offset = command.index('-threads')
     assert command[offset:offset + 4] == ['-threads', '2', '-max_muxing_queue_size', '1024']
     assert offset + 4 <= command.index('-f')
     assert command.count('-n') == 1 and '-y' not in command
     with pytest.raises(ValueError):
-        CommandBuilder().build(binaries.ffmpeg, replace(plan, custom_options=(('-y', '1'),)))
+        build_command(binaries.ffmpeg, replace(plan, custom_options=(('-y', '1'),)))
 
 
 def test_diagnostics_default_omits_private_fields(sample, tmp_path):
@@ -119,9 +120,9 @@ def test_queue_roundtrip_revalidation_and_new_pending_attempt(sample, tmp_path):
     binaries, base = sample
     plan = conversion_plan(base.media, request_for(base))
     path = tmp_path / 'queue.json'
-    save_queue(path, (plan,))
+    save_queue(path, (plan,), (None,))
     assert 'temporary_path' not in path.read_text() and str(binaries.ffmpeg) not in path.read_text()
-    plans, fingerprints = load_queue_snapshot(path, binaries)
+    plans, fingerprints = load_queue_snapshot(path, binaries, ())
     assert plans == (plan,)
     queue = TaskQueue()
     record, = queue.add_many(plans, binaries, fingerprints=fingerprints)
@@ -130,29 +131,29 @@ def test_queue_roundtrip_revalidation_and_new_pending_attempt(sample, tmp_path):
     wait(app, lambda: not queue.running)
     assert record.status == TaskStatus.COMPLETED, record.error
     with pytest.raises(ValueError, match='exists|collision'):
-        load_queue_snapshot(path, binaries)
+        load_queue_snapshot(path, binaries, ())
 
 
 def test_queue_rejects_changed_source_duplicates_and_unknown_schema(sample, tmp_path):
     binaries, plan = sample
     path = tmp_path / 'queue.json'
-    save_queue(path, (plan,))
+    save_queue(path, (plan,), (None,))
     with pytest.raises(ValueError, match='collision'):
         load_queue_snapshot(path, binaries, (plan.output.path,))
     with pytest.raises(FileExistsError):
-        save_queue(path, (plan,))
+        save_queue(path, (plan,), (None,))
     payload = read_document(path)
     payload['jobs'].append(payload['jobs'][0])
     write_document(tmp_path / 'duplicates.json', payload)
     with pytest.raises(ValueError, match='collision'):
-        load_queue_snapshot(tmp_path / 'duplicates.json', binaries)
+        load_queue_snapshot(tmp_path / 'duplicates.json', binaries, ())
     payload['jobs'][0]['executable'] = '/bad'
     write_document(tmp_path / 'unsafe.json', payload)
     with pytest.raises(ValueError, match='unknown'):
-        load_queue_snapshot(tmp_path / 'unsafe.json', binaries)
+        load_queue_snapshot(tmp_path / 'unsafe.json', binaries, ())
     plan.media.path.write_bytes(b'changed')
     with pytest.raises(ValueError, match='changed'):
-        load_queue_snapshot(path, binaries)
+        load_queue_snapshot(path, binaries, ())
     assert not plan.output.path.exists()
 
 
@@ -173,14 +174,14 @@ def test_reordered_stream_maps_and_bitmap_subtitle_rejection(sample):
     binaries, base = sample
     media = replace(base.media, streams=(MediaStream(2, 'audio', 'aac'), MediaStream(9, 'subtitle', 'subrip')))
     request = replace(request_for(base), tracks=((2, 'copy'), (9, 'ass')), track_order=(9, 2))
-    command = CommandBuilder().build(binaries.ffmpeg, conversion_plan(media, request), frozenset({'ass'}))
-    assert command[6:10] == ['-map', '0:9', '-map', '0:2']
+    command = build_command(binaries.ffmpeg, conversion_plan(media, request), frozenset({'ass'}))
+    assert command[11:15] == ['-map', '0:9', '-map', '0:2']
     assert command[command.index('-c:0') + 1] == 'ass'
     with pytest.raises(ValueError, match='exactly once'):
         conversion_plan(media, replace(request, track_order=(2,)))
     media = replace(media, streams=(media.streams[0], replace(media.streams[1], codec='hdmv_pgs_subtitle')))
     with pytest.raises(ValueError, match='Bitmap'):
-        CommandBuilder().build(binaries.ffmpeg, conversion_plan(media, request), frozenset({'ass'}))
+        build_command(binaries.ffmpeg, conversion_plan(media, request), frozenset({'ass'}))
 
 
 @pytest.mark.parametrize('policy', list(PreservationPolicy))
@@ -255,10 +256,10 @@ def test_queue_import_checks_current_encoder_and_missing_source(sample, tmp_path
     binaries, base = sample
     plan = conversion_plan(base.media, replace(request_for(base), tracks=((0, 'aac'),)))
     path = tmp_path / 'queue.json'
-    save_queue(path, (plan,))
+    save_queue(path, (plan,), (None,))
     monkeypatch.setattr('media_wrapper.application.batch_validation.list_encoders', lambda *_: frozenset())
     with pytest.raises(ValueError, match='unavailable'):
-        load_queue_snapshot(path, binaries)
+        load_queue_snapshot(path, binaries, ())
     base.media.path.unlink()
     with pytest.raises(FileNotFoundError):
-        load_queue_snapshot(path, binaries)
+        load_queue_snapshot(path, binaries, ())

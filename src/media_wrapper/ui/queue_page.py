@@ -33,25 +33,14 @@ from PySide6.QtWidgets import (
 from media_wrapper.domain.capabilities import GPU_ENCODERS
 from media_wrapper.domain.tasks import RETRYABLE, TERMINAL, TaskStatus
 from media_wrapper.i18n import t
-from media_wrapper.ui.inspection_presenter import duration_text
+from media_wrapper.ui.inspection_presenter import duration_text, size_text
 from media_wrapper.ui.models.tasks import (
     ProgressDelegate,
-    TaskModel,
+    QueueModel,
     TaskStatusDelegate,
 )
 from media_wrapper.ui.widgets.combo_box import ReadableComboBox
 from media_wrapper.ui.widgets.controls import ActionButton
-
-
-def size_text(size):
-    if size is None:
-        return '—'
-    if size < 1024:
-        return f"{size:,} {t('bytes')}"
-    for unit in ('KiB', 'MiB', 'GiB', 'TiB'):
-        size /= 1024
-        if size < 1024 or unit == 'TiB':
-            return f'{size:,.1f} {t(unit)}'
 
 
 def verified_characteristics(record):
@@ -89,43 +78,6 @@ def result_values(record):
     return (record.plan.media.path.name, record.plan.output.path.name, t(record.status.value), size_text(source_size),
             size_text(output_size), difference, duration_text(record.elapsed_seconds),
             verified_characteristics(record), encoders, t('Verified') if record.result is not None else '—')
-
-
-class QueueModel(TaskModel):
-    HEADERS = ('Source / operation', 'Output', 'State', 'Progress', 'Speed', 'Elapsed')
-    ID_ROLE = Qt.ItemDataRole.UserRole + 10
-
-    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if not index.isValid() or not 0 <= index.row() < len(self.records):
-            return None
-        record = self.records[index.row()]
-        if role == self.ID_ROLE:
-            return record.id
-        if index.column() == 1 and role == Qt.ItemDataRole.DisplayRole:
-            # The folder is in the tooltip: a full path would leave no room for the name.
-            return record.plan.output.path.name
-        if index.column() == 3 and record.status == TaskStatus.COMPLETED:
-            # FFmpeg's last report comes shortly before its end.
-            if role == Qt.ItemDataRole.UserRole:
-                return 100.0
-            if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole):
-                return '100%'
-        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole, Qt.ItemDataRole.ToolTipRole):
-            if index.column() == 2 and getattr(record, 'cancel_requested', False) and record.status not in TERMINAL:
-                return t('Cancelling')
-            if index.column() == 3 and record.status not in TERMINAL:
-                stage = t(record.stage)
-                if record.pass_count > 1 and record.stage == 'Encoding':
-                    stage = t('Pass {index}/{count}', index=record.pass_index, count=record.pass_count)
-                if stage:
-                    percent = record.progress.percent
-                    return f'{stage} · {percent:.1f}%' if percent is not None else stage
-            if index.column() == 4:
-                return f'{record.progress.speed:.2f}×' if record.progress.speed is not None else t('Unknown')
-            if index.column() == 5:
-                elapsed = record.elapsed
-                return t('{n} s', n=f'{elapsed:.1f}') if elapsed is not None and elapsed < 60 else duration_text(elapsed)
-        return super().data(index, role)
 
 
 class JobFilter(QSortFilterProxyModel):
@@ -310,7 +262,7 @@ class QueuePage(QWidget):
             selection = QItemSelection()
             for row in range(self.proxy.rowCount()):
                 index = self.proxy.index(row, 0)
-                if index.data(QueueModel.ID_ROLE) in selected:
+                if index.data(Qt.ItemDataRole.UserRole) in selected:
                     selection.select(index, self.proxy.index(row, self.proxy.columnCount() - 1))
             self.table.selectionModel().select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
         if not self.table.selectionModel().hasSelection() and self.proxy.rowCount():

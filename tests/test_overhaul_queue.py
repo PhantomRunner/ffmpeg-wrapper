@@ -11,8 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from conftest import add_job
+
 from media_wrapper.application.task_queue import TaskQueue
-from media_wrapper.domain.history_document import parse_record, record_payload
+from media_wrapper.domain.history_document import parse_record, snapshot_payload
 from media_wrapper.domain.tasks import TaskRecord, TaskStatus
 from media_wrapper.infrastructure.queue_store import QueueStore
 
@@ -109,8 +111,8 @@ def test_pending_order_policy_and_full_logs_survive_restart(sample, tmp_path):
     assert another.persistence_error
     assert another.add_many((plan,), binaries) == ()
     assert not another.running
-    first = queue.add(plan, binaries)
-    second = queue.add(replace(plan, output=replace(plan.output, path=tmp_path / 'another.mkv')), binaries)
+    first = add_job(queue, plan, binaries)
+    second = add_job(queue, replace(plan, output=replace(plan.output, path=tmp_path / 'another.mkv')), binaries)
     assert queue.move_pending(second.id, -1)
     queue.set_stop_on_error(True)
     first.append_log('first line\n' + 'x' * 40000)
@@ -169,7 +171,7 @@ def test_reconciliation_only_completes_the_verified_file(sample, tmp_path, publi
 def test_old_history_snapshot_read_and_migrated_once(sample, tmp_path):
     _, plan = sample
     record = TaskRecord(plan, status=TaskStatus.FAILED)
-    old = json.loads(json.dumps(record_payload(record)))
+    old = json.loads(json.dumps(snapshot_payload(record)))
     for field in ('profile', 'pixel_format', 'bit_depth', 'sample_aspect_ratio', 'display_aspect_ratio', 'color_space',
                   'color_transfer', 'color_primaries', 'color_range', 'dispositions', 'tags', 'side_data', 'duration'):
         old['media']['streams'][0].pop(field)
@@ -237,9 +239,9 @@ def test_recovered_queue_honors_failure_policy_and_resume_is_explicit(sample, tm
     queue = local_queue(tmp_path)
     failed_path = tmp_path / 'missing.wav'
     try:
-        bad = queue.add(replace(plan, media=replace(plan.media, path=failed_path),
+        bad = add_job(queue, replace(plan, media=replace(plan.media, path=failed_path),
                                 output=replace(plan.output, path=tmp_path / 'failed.mkv')), binaries)
-        good = queue.add(plan, binaries)
+        good = add_job(queue, plan, binaries)
         queue.set_stop_on_error(True)
     finally:
         queue.close_store()
@@ -277,8 +279,8 @@ def test_stop_after_current_keeps_pending_snapshots(sample, tmp_path):
     binaries, plan = sample
     queue = local_queue(tmp_path)
     try:
-        first = queue.add(plan, binaries)
-        second = queue.add(replace(plan, output=replace(plan.output, path=tmp_path / 'after-stop.mkv')), binaries)
+        first = add_job(queue, plan, binaries)
+        second = add_job(queue, replace(plan, output=replace(plan.output, path=tmp_path / 'after-stop.mkv')), binaries)
         queue.start()
         queue.stop_after_current()
         assert queue.running and queue.stop_requested

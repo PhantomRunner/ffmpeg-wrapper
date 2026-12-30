@@ -8,13 +8,14 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem,
 )
 
-from media_wrapper.domain.tasks import TaskStatus
+from media_wrapper.domain.tasks import TERMINAL, TaskStatus
 from media_wrapper.i18n import t
+from media_wrapper.ui.inspection_presenter import duration_text
 from media_wrapper.ui.theme import theme_colors
 
 
-class TaskModel(QAbstractTableModel):
-    HEADERS = ('Source / operation', 'Output', 'State', 'Progress', 'Speed / ETA')
+class QueueModel(QAbstractTableModel):
+    HEADERS = ('Source / operation', 'Output', 'State', 'Progress', 'Speed', 'Elapsed')
     STATUS_ROLE = Qt.ItemDataRole.UserRole + 1
 
     def __init__(self, parent=None) -> None:
@@ -35,29 +36,56 @@ class TaskModel(QAbstractTableModel):
         return None
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if not index.isValid() or not 0 <= index.row() < len(self.records):
+        if not index.isValid():
             return None
-        record = self.records[index.row()]
-        progress = record.progress
+        record, column = self.records[index.row()], index.column()
         if role == self.STATUS_ROLE:
             return record.status
         if role == Qt.ItemDataRole.UserRole:
-            return progress.percent if index.column() == 3 else record.id
-        if role == Qt.ItemDataRole.AccessibleDescriptionRole and index.column() == 2:
-            return t('Activate to view the error message') if record.status == TaskStatus.FAILED else t(record.status.value)
-        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole, Qt.ItemDataRole.ToolTipRole):
-            codecs = ', '.join(s.profile.encoder for s in record.plan.streams)
-            values = (f'{record.plan.media.path.name} · {t(record.plan.operation.value.title()).lower()} · {codecs}',
-                      str(record.plan.output.path), t(record.status.value),
-                      f'{progress.percent:.1f}%' if progress.percent is not None else t('Unknown'),
-                      (f'{progress.speed:.2f}×' if progress.speed is not None else t('Speed unknown')) + ' / ' +
-                      (f'{progress.eta:.0f} s' if progress.eta is not None else t('ETA unknown')))
-            if role == Qt.ItemDataRole.ToolTipRole and index.column() == 0:
-                return str(record.plan.media.path) + '\n' + values[0]
-            if role == Qt.ItemDataRole.ToolTipRole and index.column() == 2 and record.status == TaskStatus.FAILED:
+            return self._percent(record) if column == 3 else record.id
+        failed = record.status == TaskStatus.FAILED
+        if role == Qt.ItemDataRole.AccessibleDescriptionRole and column == 2:
+            return t('Activate to view the error message') if failed else t(record.status.value)
+        if role == Qt.ItemDataRole.ToolTipRole:
+            if column == 0:
+                return str(record.plan.media.path) + '\n' + self._text(record, 0)
+            if column == 1:
+                return str(record.plan.output.path)
+            if column == 2 and failed:
                 return t('Failed — click to view the error')
-            return values[index.column()]
+        if role == Qt.ItemDataRole.AccessibleTextRole and column == 1:
+            return str(record.plan.output.path)
+        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole, Qt.ItemDataRole.ToolTipRole):
+            return self._text(record, column)
         return None
+
+    @staticmethod
+    def _percent(record):
+        # FFmpeg's last report comes shortly before its end.
+        return 100.0 if record.status == TaskStatus.COMPLETED else record.progress.percent
+
+    def _text(self, record, column):
+        if column == 0:
+            codecs = ', '.join(s.profile.encoder for s in record.plan.streams)
+            return f'{record.plan.media.path.name} · {t(record.plan.operation.value.title()).lower()} · {codecs}'
+        if column == 1:
+            # The folder is in the tooltip: a full path would leave no room for the name.
+            return record.plan.output.path.name
+        if column == 2:
+            return t('Cancelling' if record.cancel_requested and record.status not in TERMINAL else record.status.value)
+        if column == 3:
+            percent = self._percent(record)
+            shown = None if percent is None else '100%' if percent == 100 else f'{percent:.1f}%'
+            if record.status not in TERMINAL and record.stage:
+                stage = (t('Pass {index}/{count}', index=record.pass_index, count=record.pass_count)
+                         if record.pass_count > 1 and record.stage == 'Encoding' else t(record.stage))
+                return f'{stage} · {shown}' if shown else stage
+            return shown or t('Unknown')
+        if column == 4:
+            speed = record.progress.speed
+            return f'{speed:.2f}×' if speed is not None else t('Unknown')
+        elapsed = record.elapsed
+        return t('{n} s', n=f'{elapsed:.1f}') if elapsed is not None and elapsed < 60 else duration_text(elapsed)
 
     def update(self, records) -> None:
         # Records are mutable. Snapshot the displayed fields so a progress tick
@@ -95,7 +123,7 @@ class TaskStatusDelegate(QStyledItemDelegate):
         text, styled.text = styled.text, ''
         style = styled.widget.style() if styled.widget else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, styled, painter, styled.widget)
-        status = index.data(TaskModel.STATUS_ROLE)
+        status = index.data(QueueModel.STATUS_ROLE)
         colors = _colors(styled.widget)
         color = colors['success'] if status == TaskStatus.COMPLETED else (
             colors['error'] if status == TaskStatus.FAILED else

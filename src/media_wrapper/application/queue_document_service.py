@@ -1,12 +1,10 @@
 """Save intent and revalidate an entire imported queue before adding any jobs."""
 from pathlib import Path
 
-from media_wrapper.application.batch_validation import (
-    BatchValidation,
+from media_wrapper.application.batch_validation import BatchValidation
+from media_wrapper.application.operation_validation import (
     Fingerprint,
     fingerprint,
-)
-from media_wrapper.application.operation_validation import (
     path_key,
     validate_output_name,
 )
@@ -21,11 +19,10 @@ from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
 from media_wrapper.infrastructure.json_documents import read_document, write_document
 
 
-def save_queue(path: Path, plans: tuple[OperationPlan, ...], *,
-               fingerprints: tuple[Fingerprint | None, ...] | None = None) -> Path:
+def save_queue(path: Path, plans: tuple[OperationPlan, ...], fingerprints: tuple[Fingerprint | None, ...]) -> Path:
     jobs = []
     protected = {path_key(plan.media.path) for plan in plans}
-    for plan, expected in zip(plans, fingerprints if fingerprints is not None else (None,) * len(plans), strict=True):
+    for plan, expected in zip(plans, fingerprints, strict=True):
         source = plan.media.path
         current = fingerprint(source)
         if expected is not None and current != expected:
@@ -41,7 +38,7 @@ def save_queue(path: Path, plans: tuple[OperationPlan, ...], *,
     return path
 
 
-def load_queue_snapshot(path: Path, binaries: Binaries, reserved: tuple[Path, ...] = ()) -> tuple[
+def load_queue_snapshot(path: Path, binaries: Binaries, reserved: tuple[Path, ...]) -> tuple[
     tuple[OperationPlan, ...], dict[Path, Fingerprint]
 ]:
     """Return plans and the exact fingerprints validated in a single document read."""

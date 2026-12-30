@@ -4,7 +4,9 @@ import time
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from media_wrapper.application.batch_validation import fingerprint
+from conftest import add_job
+
+from media_wrapper.application.operation_validation import fingerprint
 from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_task import OperationTask
 from media_wrapper.application.retry_service import prepare_retries
@@ -145,7 +147,7 @@ def test_retry_revalidates_finished_encode_without_rerunning_ffmpeg(sample, monk
     path = 'media_wrapper.application.operation_task.publish_output'
     monkeypatch.setattr(path, blocked)
     queue = TaskQueue()
-    first = queue.add(plan, binaries)
+    first = add_job(queue, plan, binaries)
     queue.start()
     wait(app, lambda: not queue.running)
     assert first.status == TaskStatus.FAILED

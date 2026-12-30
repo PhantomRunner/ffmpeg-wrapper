@@ -1,5 +1,6 @@
 """Human-readable inspection values without subprocess or widget dependencies."""
 from media_wrapper.domain.media import MediaFile, MediaStream
+from media_wrapper.i18n import t
 
 
 def display(value: object | None) -> str:
@@ -8,19 +9,20 @@ def display(value: object | None) -> str:
 
 def duration_text(seconds: float | None) -> str:
     if seconds is None:
-        return 'Unknown'
+        return t('Unknown')
     seconds = int(seconds)
     return f'{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}'
 
 
 def size_text(size: float | None) -> str:
     if size is None:
-        return 'Unknown'
-    for unit in ('B', 'KiB', 'MiB', 'GiB'):
-        if size < 1024:
-            return f'{size:.1f} {unit}'
+        return '—'
+    if size < 1024:
+        return f"{size:,} {t('bytes')}"
+    for unit in ('KiB', 'MiB', 'GiB', 'TiB'):
         size /= 1024
-    return f'{size:.1f} TiB'
+        if size < 1024 or unit == 'TiB':
+            return f'{size:,.1f} {t(unit)}'
 
 
 def stream_values(stream: MediaStream, media: MediaFile | None = None) -> tuple[str, ...]:

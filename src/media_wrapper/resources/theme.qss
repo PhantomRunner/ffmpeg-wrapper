@@ -20,7 +20,6 @@ QLabel[role="fieldLabel"] { color: $secondary; }
 QLabel[validation="error"] { color: $error; }
 QLabel[role="panelTitle"] { font-size: 17px; font-weight: 600; }
 QLabel[role="sectionTitle"] { color: $text; font-size: 13px; font-weight: 600; padding-bottom: 4px; }
-QWidget[role="panelHeader"] { background: transparent; }
 QLabel[role="sourceSummary"] { color: $secondary; padding: 8px 10px; background: $subtle; border-radius: 6px; }
 
 /* Settings: one plain surface, text for hierarchy and hairlines between blocks. */
@@ -188,7 +187,6 @@ QTabBar { background: transparent; }
 QTabBar::tab { background: transparent; color: $secondary; padding: 8px 12px; border: none; border-bottom: 2px solid transparent; }
 QTabBar::tab:selected { color: $accent; border-bottom-color: $accent; }
 QTabBar::tab:hover { color: $text; background: $subtle; }
-QTabBar::close-button { image: url("$close_icon"); width: 12px; height: 12px; }
 QTabBar QToolButton { border-radius: 4px; padding: 2px; }
 QMenu { background: $subtle; color: $text; border: 1px solid $border; }
 QMenu { border-radius: ${radius}px; padding: 6px; }

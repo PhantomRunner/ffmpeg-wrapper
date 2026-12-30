@@ -5,6 +5,8 @@ from threading import Event
 
 import pytest
 from PySide6.QtWidgets import QApplication
+from conftest import build_command
+
 from test_operation_task import wait
 
 from media_wrapper.application.media_service import MediaService
@@ -22,11 +24,10 @@ from media_wrapper.domain.operations import (
     PreservationPolicy,
     StreamSelection,
 )
-from media_wrapper.domain.preferences import Preferences
+from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
 from media_wrapper.domain.profile_document import parse_profile, profile_payload
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskRecord, TaskStatus
-from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
 from media_wrapper.infrastructure.ffmpeg.muxers import (
     list_muxers,
     parse_muxers,
@@ -90,10 +91,10 @@ def test_registry_validation_extensions_and_preferences(tmp_path, container, kin
     spec = CONTAINERS[container]
     media = MediaFile(tmp_path / 'source.mkv', streams=(MediaStream(0, kind, codec),))
     plan = OperationPlan(MediaOperation.REMUX, media, (StreamSelection(0),), OutputTarget(tmp_path / ('out' + spec.extension), container))
-    command = CommandBuilder().build(Path('/ffmpeg'), plan)
+    command = build_command(Path('/ffmpeg'), plan)
     assert command[-3:] == ['-f', spec.muxer, str(plan.output.path)]
     assert '-n' in command and command[command.index('-c') + 1] == 'copy'
-    assert Preferences.from_dict(replace(Preferences(), container=container.value).to_dict()).container == container.value
+    assert WorkbenchPreferences.from_dict(replace(WorkbenchPreferences(), container=container.value).to_dict()).container == container.value
     with pytest.raises(PlanValidationError, match='must use'):
         validate_plan(replace(plan, output=replace(plan.output, path=tmp_path / 'wrong.xyz')))
     bad = replace(media, streams=(MediaStream(0, 'subtitle', 'dvd_subtitle'),))

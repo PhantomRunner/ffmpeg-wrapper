@@ -37,6 +37,10 @@ class DraftOptions:
     preset_modified: bool = False
 
 
+def _option(options, name):
+    return getattr(options, name) if hasattr(options, name) else getattr(options.request, name)
+
+
 def default_options(media: MediaFile, operation: MediaOperation) -> DraftOptions:
     container = Container.MATROSKA
     video, audio = ('copy', 'copy') if operation == MediaOperation.REMUX else ('libx264', 'aac')
@@ -55,17 +59,17 @@ class DraftItem:
     id: str = field(default_factory=lambda: uuid4().hex)
     included: bool = True
     inspection: InspectionRecord | None = None
-    options: dict[MediaOperation, DraftOptions] = field(default_factory=dict)
-    defaults: dict[MediaOperation, DraftOptions] = field(default_factory=dict)
-    queued: dict[MediaOperation, DraftOptions] = field(default_factory=dict)
     revision: int = 0
-    fingerprint: tuple[int, int] | None = None
     output_ids: list[str] = field(default_factory=list)
     next_output_number: int = 1
 
     @property
     def media(self):
         return self.inspection.media if self.inspection else None
+
+    @property
+    def fingerprint(self):
+        return self.inspection.fingerprint if self.inspection else None
 
     @property
     def inspected(self):
@@ -87,14 +91,12 @@ class DraftOutput:
 
 
 class DraftState:
-    def __init__(self, *, multiple_outputs=False):
+    def __init__(self):
         self.items: dict[str, DraftItem] = {}
         self.outputs: dict[str, DraftOutput] = {}
         self._paths: dict[Path, str] = {}
-        self.multiple_outputs = multiple_outputs
         self._operation = MediaOperation.REMUX
-        self.scope = EditScope.ACTIVE if multiple_outputs else EditScope.INCLUDED
-        self.selected: tuple[str, ...] = ()
+        self.scope = EditScope.ACTIVE
         self.selected_outputs: tuple[str, ...] = ()
         self.active_output_id: str | None = None
         self.inspector_source_id: str | None = None
@@ -106,12 +108,7 @@ class DraftState:
 
     @operation.setter
     def operation(self, operation):
-        self.set_operation(operation)
-
-    def set_operation(self, operation):
         self._operation = operation
-        if not self.multiple_outputs:
-            return
         for output in self.output_targets():
             if output.operation != operation:
                 output.operation = operation
@@ -134,16 +131,13 @@ class DraftState:
         item.next_output_number += 1
         output = DraftOutput(source_id, label.strip() or f'Output {number}',
                              operation or self._operation, number=number)
-        if not item.output_ids:
-            output.included = item.included
-            output.options, output.defaults, output.queued = item.options, item.defaults, item.queued
-        elif item.inspected:
-            self._initialize_output(item, output)
         item.output_ids.append(output.id)
         self.outputs[output.id] = output
+        if item.inspected:
+            self._initialize_output(item, output)
         if self.active_output_id is None:
             self.focus_output(output.id)
-        item.included = True if output.included else item.included
+        item.included = True
         self.revision += 1
         return output
 
@@ -154,8 +148,6 @@ class DraftState:
             raise ValueError('Keep at least one output per source or remove the source.')
         item.output_ids.remove(output_id)
         self.outputs.pop(output_id)
-        primary = self.outputs[item.output_ids[0]]
-        item.options, item.defaults, item.queued = primary.options, primary.defaults, primary.queued
         item.included = any(child.included for child in self.outputs_for(item.id))
         self._clean_selection()
         self.revision += 1
@@ -171,8 +163,7 @@ class DraftState:
         source_id = self._paths.get(path)
         if source_id is None:
             item, = self.add((path,))
-            self.inspected(InspectionRecord(path, InspectionStatus.COMPLETED, plan.media))
-            item.fingerprint = fingerprint
+            self.inspected(InspectionRecord(path, InspectionStatus.COMPLETED, plan.media, fingerprint=fingerprint))
             output = self.outputs[item.output_ids[0]]
             output.label = label
         else:
@@ -225,7 +216,6 @@ class DraftState:
         self.revision += 1
 
     def _clean_selection(self):
-        self.selected = tuple(i for i in self.selected if i in self.items)
         self.selected_outputs = tuple(i for i in self.selected_outputs if i in self.outputs)
         if self.active_output_id not in self.outputs:
             self.focus_output(next(iter(self.outputs), None))
@@ -233,8 +223,9 @@ class DraftState:
             self.inspector_source_id = None
 
     def _initialize_output(self, item, output):
+        defaults = self.outputs[item.output_ids[0]].defaults
         for operation in MediaOperation:
-            options = item.defaults.get(operation) or default_options(item.media, operation)
+            options = defaults.get(operation) or default_options(item.media, operation)
             if output.number > 1:
                 template = options.template
                 suffix = f'_{output.number}'
@@ -282,42 +273,24 @@ class DraftState:
         self.revision += 1
 
     def targets(self) -> tuple[DraftItem, ...]:
-        if self.multiple_outputs:
-            source_ids = dict.fromkeys(output.source_id for output in self.output_targets())
-            return tuple(self.items[source_id] for source_id in source_ids)
-        if self.scope == EditScope.SELECTED:
-            return tuple(self.items[i] for i in self.selected if i in self.items)
-        return tuple(item for item in self.items.values() if item.included)
-
-    def editable(self):
-        return tuple(item for item in self.targets() if item.inspected)
+        source_ids = dict.fromkeys(output.source_id for output in self.output_targets())
+        return tuple(self.items[source_id] for source_id in source_ids)
 
     def output_targets(self):
         if self.scope == EditScope.ACTIVE:
             output = self.outputs.get(self.active_output_id)
             return (output,) if output else ()
         if self.scope == EditScope.SELECTED:
-            ids = self.selected_outputs or tuple(
-                output.id for source_id in self.selected for output in self.outputs_for(source_id))
-            return tuple(self.outputs[output_id] for output_id in dict.fromkeys(ids)
-                         if output_id in self.outputs)
+            return tuple(self.outputs[output_id] for output_id in self.selected_outputs if output_id in self.outputs)
         return tuple(output for output in self.outputs.values() if output.included)
 
-    def editable_outputs(self):
-        return tuple(output for output in self.output_targets() if self.items[output.source_id].inspected)
-
-    def _configurations(self, ids=None):
-        if not self.multiple_outputs:
-            return self.editable() if ids is None else tuple(
-                self.items[i] for i in ids if i in self.items and self.items[i].inspected)
-        if ids is None:
-            return self.editable_outputs()
-        outputs = dict.fromkeys(output.id for i in ids for output in
-                                ((self.outputs[i],) if i in self.outputs else self.outputs_for(i)))
-        return tuple(self.outputs[i] for i in outputs if self.items[self.outputs[i].source_id].inspected)
+    def editable_outputs(self, ids=None):
+        """Inspected outputs of the scope, or exactly the named ones."""
+        targets = self.output_targets() if ids is None else (self.outputs[i] for i in ids if i in self.outputs)
+        return tuple(output for output in targets if self.items[output.source_id].inspected)
 
     def value(self, name):
-        values = [self.field_value(target, name) for target in self._configurations()]
+        values = [self.field_value(target, name) for target in self.editable_outputs()]
         if name in ('video_encoder', 'audio_encoder'):
             values = [value for value in values if value is not None]
         if not values:
@@ -325,55 +298,57 @@ class DraftState:
         return values[0] if all(v == values[0] for v in values) else MIXED
 
     def field_value(self, target, name):
-        item, operation = self._source_operation(target)
-        options = target.options[operation]
+        options = target.options[target.operation]
         if name in ('video_encoder', 'audio_encoder'):
             kind = name.split('_')[0]
-            indices = {s.index for s in item.media.streams if s.kind == kind and not s.is_artwork}
+            indices = self._stream_indices(target, kind)
             choices = [encoder for index, encoder in options.request.tracks if index in indices and encoder != 'omit']
             if not choices:
                 return None
             return choices[0] if len(set(choices)) == 1 else MIXED
-        return getattr(options, name) if hasattr(options, name) else getattr(options.request, name)
+        return _option(options, name)
 
-    def _source_operation(self, target):
-        if isinstance(target, DraftOutput):
-            return self.items[target.source_id], target.operation
-        return target, self.operation
+    def _stream_indices(self, output, kind):
+        return {s.index for s in self.items[output.source_id].media.streams if s.kind == kind and not s.is_artwork}
 
-    def patch(self, name, value, ids=None, *, preset_name=''):
+    def patch(self, name, value, ids=None):
         changed = False
-        for target in self._configurations(ids):
-            item, operation = self._source_operation(target)
-            current = target.options[operation]
-            label = preset_name or current.preset_name
-            modified = bool(current.preset_name and not preset_name)
-            if name in ('video_encoder', 'audio_encoder'):
-                kind = name.split('_')[0]
-                indices = {s.index for s in item.media.streams if s.kind == kind and not s.is_artwork}
-                tracks = tuple((i, value if i in indices and encoder != 'omit' else encoder)
-                               for i, encoder in current.request.tracks)
-                updated = replace(current, request=replace(current.request, tracks=tracks), preset_name=label, preset_modified=modified)
-            elif name in {'folder', 'template', 'auto_number', 'output_override'}:
-                updated = replace(current, **{name: value}, preset_name=label, preset_modified=modified)
-            elif name in {'target_size', 'target_size_bytes'} and value is not None:
-                limits = {'target_size': None, 'target_size_bytes': None, name: value}
-                updated = replace(current, request=replace(current.request, **limits),
-                                  preset_name=label, preset_modified=modified)
+        for target in self.editable_outputs(ids):
+            current = target.options[target.operation]
+            if name in {'folder', 'template', 'auto_number', 'output_override'}:
+                changes = {name: value}
             else:
-                updated = replace(current, request=replace(current.request, **{name: value}), preset_name=label, preset_modified=modified)
+                if name in ('video_encoder', 'audio_encoder'):
+                    indices = self._stream_indices(target, name.split('_')[0])
+                    fields = {'tracks': tuple((i, value if i in indices and encoder != 'omit' else encoder)
+                                              for i, encoder in current.request.tracks)}
+                elif name in {'target_size', 'target_size_bytes'} and value is not None:
+                    fields = {'target_size': None, 'target_size_bytes': None, name: value}
+                else:
+                    fields = {name: value}
+                changes = {'request': replace(current.request, **fields)}
+            updated = replace(current, **changes, preset_modified=bool(current.preset_name))
             if updated != current:
-                target.options[operation] = updated
+                target.options[target.operation] = updated
                 target.revision += 1
                 changed = True
         if changed:
             self.revision += 1
 
+    def reset_field(self, name):
+        for output in self.editable_outputs():
+            initial = output.defaults[output.operation]
+            if name in ('video_encoder', 'audio_encoder'):
+                indices = self._stream_indices(output, name.split('_')[0])
+                value = next((encoder for index, encoder in initial.request.tracks if index in indices), 'copy')
+            else:
+                value = _option(initial, name)
+            self.patch(name, value, (output.id,))
+
     def reset(self, ids=None):
-        targets = self._configurations(ids)
+        targets = self.editable_outputs(ids)
         for target in targets:
-            item, operation = self._source_operation(target)
-            target.options[operation] = target.defaults.get(operation) or default_options(item.media, operation)
+            target.options[target.operation] = target.defaults[target.operation]
             target.revision += 1
         if targets:
             self.revision += 1

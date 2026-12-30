@@ -12,14 +12,14 @@ from media_wrapper.infrastructure.preset_repository import PresetRepository
 def test_named_preset_maps_semantic_streams_without_copying_indices(tmp_path):
     draft, (a, b) = draft_pair(tmp_path)
     draft.operation = MediaOperation.COMPRESS
-    draft.scope, draft.selected = EditScope.SELECTED, (a.id,)
+    draft.scope, draft.selected_outputs = EditScope.SELECTED, (a.id,)
     draft.patch('crf', 31)
     preset = capture_preset(draft, 'Small H264')
     repository = PresetRepository(tmp_path / 'presets.json')
     repository.save(preset)
     stored = repository.read()['Small H264']
     assert stored == preset and 'tracks' not in repository.path.read_text()
-    draft.selected = (b.id,)
+    draft.selected_outputs = (b.id,)
     apply_named_preset(draft, stored)
     assert b.options[draft.operation].request.tracks == ((3, 'libx264'),)
     assert b.options[draft.operation].request.crf == 31
@@ -41,10 +41,10 @@ def test_store_preserves_unknown_files_and_handles_names(tmp_path):
     assert repository.read()['Remux MKV'].operation == MediaOperation.REMUX
     with pytest.raises(ValueError, match='already exists'):
         repository.save(preset)
-    repository.rename('Remux MKV', 'Archive')
+    repository.edit('Remux MKV', replace(preset, name='Archive'))
     assert set(repository.read()) == {'Archive'}
     with pytest.raises(ValueError):
-        repository.rename('Archive', '')
+        repository.edit('Archive', replace(preset, name=''))
     repository.delete(('Archive',))
     assert not repository.read()
     repository.path.write_text('{"kind":"media-wrapper-presets","version":99,"presets":[]}')

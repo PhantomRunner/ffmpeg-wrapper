@@ -38,7 +38,7 @@ def obs_clip(sample, tmp_path):
 
 
 def drafts_for(*sources):
-    draft = DraftState(multiple_outputs=True)
+    draft = DraftState()
     items = draft.add(tuple(source.path for source in sources))
     for source in sources:
         draft.inspected(InspectionRecord(source.path, InspectionStatus.COMPLETED, source))
@@ -80,7 +80,7 @@ def test_portable_preset_retains_named_track_rules_and_independent_settings(obs_
     second = replace(source, path=tmp_path / 'other.mkv',
                      streams=tuple(replace(stream, index=stream.index + 20) for stream in source.streams))
     draft, (first, other) = drafts_for(source, second)
-    draft.set_operation(MediaOperation.CONVERT)
+    draft.operation = MediaOperation.CONVERT
     draft.patch('tracks', ((0, 'copy'), (1, 'omit'), (2, 'aac')))
     draft.patch('stream_profiles', ((2, EncodingProfile('aac', bitrate=96000, sample_rate=48000)),))
     saved = capture_preset(draft, 'Voiceover', 'Review')
@@ -150,3 +150,52 @@ def test_generated_full_duration_match_review_keeps_selected_audio(sample, tmp_p
     assert [(stream.kind, stream.title) for stream in result.result.streams] == [('video', None), ('audio', 'Game')]
     assert result.result.streams[0].frame_rate == media.streams[0].frame_rate
     assert sha256(path.read_bytes()).digest() == source_hash
+
+
+def test_preset_window_edits_the_catalog(monkeypatch, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QLineEdit, QMessageBox
+    from test_draft_controller import wait
+
+    from media_wrapper.ui.flat_main_window import MainWindow
+    from media_wrapper.ui.preset_dialog import PresetDialog
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(MainWindow, 'detect', lambda self: None)
+    window = MainWindow(preset_repository=PresetRepository(tmp_path / 'presets.json'))
+    wait(app, lambda: not window.controller.busy)
+    dialog = PresetDialog(window)
+
+    def press(label):
+        dialog.buttons[label].click()
+        wait(app, lambda: not window.controller.busy)
+
+    def select(name):
+        dialog.listing.clearSelection()
+        for row in range(dialog.listing.count()):
+            item = dialog.listing.item(row)
+            item.setSelected(item.data(Qt.ItemDataRole.UserRole) == name)
+
+    monkeypatch.setattr(QInputDialog, 'getText', lambda *_args, **_kwargs: ('Mine', True))
+    monkeypatch.setattr(QMessageBox, 'question', lambda *_args: QMessageBox.StandardButton.Yes)
+    select('Lossless Remux')
+    assert not dialog.buttons['Delete'].isEnabled()
+    press('Duplicate…')
+    select('Mine')
+    press('Set as default')
+    press('Favorite')
+    assert window.named_presets['Mine'].favorite and window.controller.default_preset.name == 'Mine'
+    monkeypatch.setattr(QDialog, 'exec', lambda self: self.findChildren(QLineEdit)[2].setText('For friends') or True)
+    press('Edit details…')
+    assert window.named_presets['Mine'].description == 'For friends'
+    exported = tmp_path / 'exported.json'
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *_args: (str(exported), ''))
+    monkeypatch.setattr(QFileDialog, 'getOpenFileName', lambda *_args: (str(exported), ''))
+    press('Export…')
+    press('Import…')
+    wait(app, lambda: not window.controller.busy)
+    assert window.named_presets['Mine'].description == 'For friends'
+    press('Delete')
+    assert not window.named_presets
+    dialog.close()
+    window.close()

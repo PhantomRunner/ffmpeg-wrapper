@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -10,7 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from distribution_common import verify_manifest
+from distribution_common import sha256, verify_manifest
 
 
 def verify(bundle: Path, appimage: Path | None = None, *, archive: Path | None = None,
@@ -36,7 +35,7 @@ def verify(bundle: Path, appimage: Path | None = None, *, archive: Path | None =
         subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=96x64:r=12:d=0.5',
                         '-f', 'lavfi', '-i', 'sine=duration=0.5', '-c:v', 'ffv1', '-c:a', 'pcm_s16le', '-n', str(source)],
                        check=True, capture_output=True, timeout=30)
-        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        digest = sha256(source)
         output = root / 'new outputs'
         output.mkdir()
         environment = dict(os.environ, QT_QPA_PLATFORM=qt_platform)
@@ -57,7 +56,7 @@ def verify(bundle: Path, appimage: Path | None = None, *, archive: Path | None =
             assert report['success'] and len(report['tasks']) == 3, report
             assert report['outputs_verified'] and report['immutable_snapshots'] and report['history_persisted'], report
             assert report['secure_downloads'], report
-            assert hashlib.sha256(source.read_bytes()).hexdigest() == digest
+            assert sha256(source) == digest
             assert (output / 'config/settings.json').is_file()
             # A fresh normal application must open even when processing helpers are absent.
             empty_path = root / 'no ffmpeg here'

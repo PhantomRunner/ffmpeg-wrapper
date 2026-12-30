@@ -13,13 +13,13 @@ from media_wrapper.domain.operations import (
 from media_wrapper.domain.progress import Progress
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskRecord, TaskStatus
-from media_wrapper.ui.models.tasks import TaskModel
+from media_wrapper.ui.models.tasks import QueueModel
 
 
 def test_processing_unknown_progress_and_stable_selection():
     media = MediaFile(Path('source.wav'), streams=(MediaStream(0, 'audio', 'pcm_s16le'),))
     record = TaskRecord(OperationPlan(MediaOperation.REMUX, media, (StreamSelection(0),), OutputTarget(Path('out.mkv'), Container.MATROSKA)))
-    model = TaskModel()
+    model = QueueModel()
     model.update([record])
     assert model.data(model.index(0, 3), Qt.ItemDataRole.UserRole) is None
     assert 'Unknown' in model.data(model.index(0, 3))
@@ -30,5 +30,5 @@ def test_processing_unknown_progress_and_stable_selection():
     model.update([record])
     assert not resets
     assert model.data(model.index(0, 3)) == '37.5%'
-    assert model.data(model.index(0, 4)) == '2.50× / 12 s'
+    assert model.data(model.index(0, 4)) == '2.50×'
     assert model.data(model.index(0, 2)) == 'Running'

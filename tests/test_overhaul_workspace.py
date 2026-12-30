@@ -7,6 +7,7 @@ from test_flat_workbench import flat_window, wait  # noqa: F401 - shared pytest 
 
 from media_wrapper.domain.draft import DraftState, EditScope
 from media_wrapper.domain.tasks import TaskStatus
+from media_wrapper.infrastructure.preset_repository import PresetRepository
 from media_wrapper.ui.source_tree import SourceTree, SourceTreeModel
 
 
@@ -120,8 +121,9 @@ def test_narrow_window_settings_use_available_width(flat_window, sample):  # noq
     assert window.sources.isVisible() and not window.inspector.isVisible()
 
 
-def test_save_preset_from_result_when_source_is_offline(flat_window, sample, monkeypatch):  # noqa: F811
+def test_save_preset_from_result_when_source_is_offline(flat_window, sample, tmp_path, monkeypatch):  # noqa: F811
     app, window = flat_window
+    window.preset_repository, window.presets_writable = PresetRepository(tmp_path / 'presets.json'), True
     source = sample[1].media.path
     window.controller.import_sources((source,))
     wait(app, lambda: not window.controller.busy)
@@ -139,6 +141,7 @@ def test_save_preset_from_result_when_source_is_offline(flat_window, sample, mon
     action = window.queue_page.buttons['save_preset']
     assert action.isEnabled()
     action.trigger()
+    wait(app, lambda: not window.controller.busy)
     saved = window.named_presets['Archived recording']
     assert saved.operation is frozen.operation
     assert saved.track_rules[0].action == 'copy'
@@ -147,7 +150,7 @@ def test_save_preset_from_result_when_source_is_offline(flat_window, sample, mon
 
 def test_ten_thousand_sources_sort_filter_and_include_by_identity(tmp_path):
     app = QApplication.instance() or QApplication([])
-    draft = DraftState(multiple_outputs=True)
+    draft = DraftState()
     draft.add(tuple(tmp_path / f'{number:05}.mkv' for number in range(10000)))
     view = SourceTree(draft)
     view.model.inclusion_changed.connect(draft.include)

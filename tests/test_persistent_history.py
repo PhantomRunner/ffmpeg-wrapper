@@ -1,14 +1,14 @@
+"""History saved by the versions before the queue database is imported once and stays readable."""
 import json
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 
 import pytest
-from test_flat_workbench import flat_window, wait  # noqa: F401 - fixture shared with workbench tests
+from PySide6.QtWidgets import QApplication
+from test_draft_controller import wait
 
-from media_wrapper.domain.history_document import record_payload
+from media_wrapper.domain.history_document import snapshot_payload
 from media_wrapper.domain.tasks import TaskRecord, TaskStatus
-from media_wrapper.infrastructure.history_repository import HistoryRepository
-from media_wrapper.ui.history_sync import HistorySync
+from media_wrapper.infrastructure.history_repository import read_history
+from media_wrapper.ui.flat_main_window import MainWindow
 
 
 def terminal(plan):
@@ -21,62 +21,64 @@ def terminal(plan):
     return record
 
 
-def test_history_roundtrip_needs_no_sources_and_preserves_media_files(sample, tmp_path):
-    _, plan = sample
-    record = terminal(plan)
-    marker = tmp_path / 'user-output.mkv'
-    marker.write_bytes(b'keep')
-    repository = HistoryRepository(tmp_path / 'data/history.json')
-    repository.merge((record_payload(record),))
-    record.plan.media.path.unlink()
-    loaded = repository.read()
-    assert len(loaded) == 1 and loaded[0].plan == record.plan
-    assert loaded[0].command == record.command and loaded[0].log == record.log
-    repository.merge(remove=(record.id,))
-    assert repository.read() == () and marker.read_bytes() == b'keep'
+def write_history(path, *records):
+    path.write_text(json.dumps({'kind': 'media-wrapper-history', 'version': 1,
+                                'records': [snapshot_payload(record) for record in records]}), encoding='utf-8')
 
 
-def test_concurrent_merge_and_captured_clear_scope(sample, tmp_path):
-    _, plan = sample
-    a, b = terminal(plan), terminal(replace(plan, output=replace(plan.output, path=tmp_path / 'other.mkv')))
+def test_history_needs_no_sources_and_no_active_jobs(sample, tmp_path):
+    record = terminal(sample[1])
     path = tmp_path / 'history.json'
-    with ThreadPoolExecutor(2) as executor:
-        futures = [executor.submit(HistoryRepository(path).merge, (record_payload(record),)) for record in (a, b)]
-        for future in futures:
-            future.result()
-    repository = HistoryRepository(path)
-    assert {r.id for r in repository.read()} == {a.id, b.id}
-    repository.merge(remove=(a.id,))
-    assert [r.id for r in repository.read()] == [b.id]
+    write_history(path, record)
+    record.plan.media.path.unlink()
+    loaded, = read_history(path)
+    assert loaded.plan == record.plan
+    assert loaded.command == record.command and loaded.log == record.log
+    write_history(path, TaskRecord(sample[1]))
+    with pytest.raises(ValueError, match='active or pending'):
+        read_history(path)
+
+
+def open_window(monkeypatch, tmp_path):
+    monkeypatch.setattr(MainWindow, 'detect', lambda self: None)
+    window = MainWindow(legacy_history=tmp_path / 'history.json', queue_storage=(tmp_path / 'queue.sqlite3', tmp_path / 'logs'))
+    wait(QApplication.instance(), lambda: not window.controller.busy)
+    return window
+
+
+def close_window(window):
+    window.close()
+    window.controller.queue.close_store()
+
+
+def test_history_is_imported_once_and_a_cleared_entry_does_not_return(sample, tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    record = terminal(sample[1])
+    write_history(tmp_path / 'history.json', record)
+    original = (tmp_path / 'history.json').read_bytes()
+    window = open_window(monkeypatch, tmp_path)
+    assert [entry.id for entry in window.controller.queue.records] == [record.id]
+    window.controller.queue.clear_history((record.id,))
+    close_window(window)
+    window = open_window(monkeypatch, tmp_path)
+    assert not window.controller.queue.records
+    close_window(window)
+    assert (tmp_path / 'history.json').read_bytes() == original
+    assert sample[1].media.path.exists()
+    app.processEvents()
 
 
 @pytest.mark.parametrize('content', ['{bad', '{"kind":"media-wrapper-history","version":99,"records":[]}',
                                     '{"kind":"media-wrapper-history","version":1,"version":1,"records":[]}'])
-def test_unknown_or_corrupt_history_is_never_replaced(sample, tmp_path, content):
+def test_unknown_or_corrupt_history_is_reported_and_never_replaced(tmp_path, monkeypatch, content):
+    app = QApplication.instance() or QApplication([])
     path = tmp_path / 'history.json'
     path.write_text(content)
-    repository = HistoryRepository(path)
     with pytest.raises(ValueError):
-        repository.merge((record_payload(terminal(sample[1])),))
+        read_history(path)
+    window = open_window(monkeypatch, tmp_path)
+    assert any('History could not be loaded' in message for message in window.messages)
+    assert window.controller.queue.awaits_legacy_history
+    close_window(window)
     assert path.read_text() == content
-    assert not path.with_name('history.json.lock').exists()
-
-
-def test_async_terminal_history_and_clear_do_not_delete_source(flat_window, sample, tmp_path):  # noqa: F811 - imported pytest fixture
-    app, window = flat_window
-    repository = HistoryRepository(tmp_path / 'history.json')
-    window.history_sync = HistorySync(window.controller, repository)
-    window.controller.import_sources((sample[1].media.path,))
-    wait(app, lambda: not window.controller.busy)
-    window.controller.prepare('enqueue')
-    wait(app, lambda: not window.controller.busy)
-    record = window.controller.queue.records[0]
-    assert record.status == TaskStatus.PENDING
-    window.controller.queue.cancel(record.id)
-    wait(app, lambda: not window.controller.busy)
-    assert repository.read()[0].status == TaskStatus.CANCELLED
-    assert json.loads(repository.path.read_text())['version'] == 1
-    window.clear_history((record.id,))
-    wait(app, lambda: not window.controller.busy)
-    assert not window.controller.queue.records and repository.read() == ()
-    assert sample[1].media.path.exists()
+    app.processEvents()

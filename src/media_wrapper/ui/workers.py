@@ -6,70 +6,31 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Signal, Slot
 
-from media_wrapper.application.binary_service import detect_binaries
 from media_wrapper.application.errors import report_failure
-from media_wrapper.application.inspection_batch import InspectionBatch
+from media_wrapper.application.inspection_batch import inspect_batch
+from media_wrapper.application.media_service import MediaService
 from media_wrapper.domain.inspection import OperationCancelled
 from media_wrapper.infrastructure.download import DownloadError
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
 
 
-class DetectionWorker(QObject):
-    finished = Signal(object)
-    failed = Signal(str)
-
-    def __init__(self, mode: str, directory: str | Path | None) -> None:
-        super().__init__()
-        self.mode, self.directory = mode, directory
-
-    @Slot()
-    def run(self) -> None:
-        try:
-            self.finished.emit(detect_binaries(self.mode, self.directory))
-        except Exception as exc:  # noqa: BLE001 - report failures across the Qt worker boundary
-            self.failed.emit(report_failure('Binary detection', exc))
-
-
-class DraftInspectionWorker(QObject):
-    """Pair each inspection result with the fingerprint captured around FFprobe."""
+class InspectionWorker(QObject):
+    """Every inspection record arrives through ``progress``."""
     finished = Signal(object)
     failed = Signal(str)
     progress = Signal(object)
 
-    def __init__(self, binaries, paths, cancel_event):
+    def __init__(self, binaries: Binaries, paths: tuple[Path, ...], cancel_event: Event) -> None:
         super().__init__()
         self.binaries, self.paths, self.cancel_event = binaries, paths, cancel_event
 
     @Slot()
-    def run(self):
-        from media_wrapper.application.draft_inspection import DraftProbeService
-        service = DraftProbeService(self.binaries)
+    def run(self) -> None:
         try:
-            results = InspectionBatch(service).run(self.paths, self.cancel_event,
-                          lambda record: self.progress.emit((record, service.fingerprints.get(record.path))))
-            self.finished.emit(tuple((record, service.fingerprints.get(record.path)) for record in results))
+            inspect_batch(MediaService(self.binaries), self.paths, self.cancel_event, self.progress.emit)
+            self.finished.emit(None)
         except Exception as error:  # noqa: BLE001 - worker boundary
             self.failed.emit(report_failure('Draft inspection', error))
-
-
-class CapabilityWorker(QObject):
-    finished = Signal(object)
-    failed = Signal(str)
-
-    def __init__(self, binaries: Binaries, event: Event, test_gpu: bool, device: str | None) -> None:
-        super().__init__()
-        self.binaries, self.cancel_event, self.test_gpu, self.device = binaries, event, test_gpu, device
-
-    @Slot()
-    def run(self) -> None:
-        from media_wrapper.application.capability_service import scan_capabilities
-        try:
-            self.finished.emit(scan_capabilities(self.binaries.ffmpeg, self.cancel_event, refresh=True,
-                                                test_gpu=self.test_gpu, device=self.device))
-        except OperationCancelled:
-            self.failed.emit('Capability scan cancelled.')
-        except Exception as exc:  # noqa: BLE001 - worker boundary
-            self.failed.emit(report_failure('Capability scan', exc))
 
 
 class DownloadWorker(QObject):
@@ -78,7 +39,7 @@ class DownloadWorker(QObject):
     failed = Signal(str)
     progress = Signal(object)
 
-    def __init__(self, operation: str, event: Event, action: 'Callable[[Event, Callable[[float], None]], Any]') -> None:
+    def __init__(self, operation: str, event: Event, action: Callable[[Event, Callable[[float], None]], Any]) -> None:
         super().__init__()
         self.operation, self.cancel_event, self.action = operation, event, action
         self._percent = -1
@@ -106,7 +67,7 @@ class ServiceWorker(QObject):
     finished = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, action: 'Callable[[], Any]', operation: str) -> None:
+    def __init__(self, action: Callable[[], Any], operation: str) -> None:
         super().__init__()
         self.action, self.operation = action, operation
 

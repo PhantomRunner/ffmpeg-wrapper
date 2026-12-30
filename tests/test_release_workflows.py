@@ -4,10 +4,11 @@ from threading import Event
 
 import pytest
 from PySide6.QtWidgets import QFileDialog
+from conftest import add_job
 from test_flat_workbench import flat_window, wait  # noqa: F401 - shared pytest fixture
 
 from media_wrapper.application import batch_validation, draft_service, queue_document_service
-from media_wrapper.application.batch_validation import fingerprint
+from media_wrapper.application.operation_validation import fingerprint
 from media_wrapper.application.queue_document_service import load_queue_snapshot, save_queue
 from media_wrapper.application.result_report import export_results
 from media_wrapper.application.retry_service import prepare_retries
@@ -21,7 +22,7 @@ from media_wrapper.ui.queue_page import result_values
 
 def test_batch_discovers_build_once_and_honors_remux_options(sample, monkeypatch):
     binaries, plan = sample
-    draft = DraftState(multiple_outputs=True)
+    draft = DraftState()
     source, = draft.add((plan.media.path,))
     draft.inspected(InspectionRecord(source.path, InspectionStatus.COMPLETED, plan.media))
     for i in range(3):
@@ -51,19 +52,19 @@ def test_queue_reads_one_snapshot_and_rejects_stale_export(sample, tmp_path, mon
     other = replace(plan, output=replace(plan.output, path=tmp_path / 'other.mkv'))
     path = tmp_path / 'queue.json'
     saved = fingerprint(plan.media.path)
-    save_queue(path, (plan, other), fingerprints=(saved, saved))
+    save_queue(path, (plan, other), (saved, saved))
     calls = []
     monkeypatch.setattr(queue_document_service, 'read_document', lambda path: calls.append('read') or read_document(path))
     monkeypatch.setattr(batch_validation.MediaService, 'inspect', lambda *_: calls.append('probe') or plan.media)
-    plans, fingerprints = load_queue_snapshot(path, binaries)
+    plans, fingerprints = load_queue_snapshot(path, binaries, ())
     assert calls == ['read', 'probe']
     assert plans == (plan, other) and fingerprints == {plan.media.path: saved}
     failed_export = tmp_path / 'bad.json'
     with pytest.raises(ValueError, match='collision'):
-        save_queue(failed_export, (plan, plan))
+        save_queue(failed_export, (plan, plan), (saved, saved))
     plan.media.path.write_bytes(b'changed source')
     with pytest.raises(ValueError, match='changed'):
-        save_queue(failed_export, (plan,), fingerprints=(saved,))
+        save_queue(failed_export, (plan,), (saved,))
     assert not failed_export.exists()
 
 
@@ -94,7 +95,7 @@ def test_cancel_after_validation_finishes_cannot_start_jobs(flat_window, sample,
         assert event.wait(10)
         return result
 
-    monkeypatch.setattr(draft_service, 'prepare_draft', delayed)
+    monkeypatch.setattr('media_wrapper.ui.draft_controller.prepare_draft', delayed)
     controller.prepare('start')
     wait(app, ready.is_set)
     window.render()
@@ -123,7 +124,7 @@ def test_removed_job_can_be_added_again_and_selected_export_is_scoped(flat_windo
     wait(app, lambda: not controller.busy)
     second, = controller.queue.records
     assert second.id != first.id and second.plan == first.plan
-    controller.queue.add(sample[1], sample[0])
+    add_job(controller.queue, sample[1], sample[0])
     window.render()
     window.queue_page.table.selectRow(0)
     path = tmp_path / 'selected.json'

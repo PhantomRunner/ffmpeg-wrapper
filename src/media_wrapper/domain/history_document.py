@@ -1,4 +1,4 @@
-"""Strict terminal-attempt snapshots. Reading never probes media or resumes work."""
+"""Strict attempt snapshots. Reading never probes media or resumes work."""
 import math
 from dataclasses import asdict, fields
 from fractions import Fraction
@@ -104,12 +104,6 @@ def parse_media(data):
     return MediaFile(Path(_text(data['path'])), _text(data['format_name']), _number(data['duration']),
                      _number(data['size_bytes'], True), tuple(streams), _number(data['bit_rate'], True),
                      tags, tuple(chapters), _number(data.get('start_time'), signed=True))
-
-
-def record_payload(record):
-    if record.status not in TERMINAL:
-        raise ValueError('Only terminal attempts belong to history')
-    return snapshot_payload(record)
 
 
 def snapshot_payload(record):

@@ -16,6 +16,7 @@ from media_wrapper.application.operation_validation import (
     validate_output_name,
 )
 from media_wrapper.application.validation_preview import FileValidation, blocked
+from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.custom_options import parse_custom_options
 from media_wrapper.domain.draft import DraftOptions
 from media_wrapper.domain.inspection import OperationCancelled
@@ -28,27 +29,24 @@ from media_wrapper.domain.operations import (
     ValidationCode,
 )
 from media_wrapper.domain.output_naming import draft_output_name
-from media_wrapper.i18n import t
-from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
+from media_wrapper.infrastructure.ffmpeg.command_builder import build_passes
 
 
 @dataclass(frozen=True)
 class DraftInput:
     id: str
     path: Path
-    revision: int
     options: DraftOptions | None
-    probe_error: str = ''
-    already_queued: bool = False
-    fingerprint: tuple[int, int] | None = None
-    source_id: str | None = None
-    operation: MediaOperation | None = None
+    probe_error: str
+    already_queued: bool
+    fingerprint: tuple[int, int] | None
+    source_id: str
+    operation: MediaOperation
 
 
 @dataclass(frozen=True)
 class DraftSnapshot:
     revision: int
-    operation: MediaOperation
     inputs: tuple[DraftInput, ...]
     sources: tuple[Path, ...]
 
@@ -74,49 +72,27 @@ class PreparedDraft:
 def snapshot_draft(draft, output_ids=None) -> DraftSnapshot:
     """Included outputs, or exactly the named ones when the caller processes a subset."""
     inputs = []
-    configurations = (
-        ((draft.items[output.source_id], output, output.operation)
-         for output in draft.outputs.values()
-         if (output.included if output_ids is None else output.id in output_ids))
-        if draft.multiple_outputs else
-        ((item, item, draft.operation) for item in draft.items.values() if item.included)
-    )
-    for item, configuration, operation in configurations:
-        options = configuration.options.get(operation)
+    for output in draft.outputs.values():
+        if not (output.included if output_ids is None else output.id in output_ids):
+            continue
+        item, operation = draft.items[output.source_id], output.operation
+        options = output.options.get(operation)
         error = ''
         if not item.inspected:
             error = (item.inspection.error or item.inspection.status.value
                      if item.inspection else 'Inspect this source first.')
-        inputs.append(DraftInput(configuration.id, item.path, configuration.revision, options, error,
-                                 bool(options and configuration.queued.get(operation) == options),
+        inputs.append(DraftInput(output.id, item.path, options, error,
+                                 bool(options and output.queued.get(operation) == options),
                                  item.fingerprint, item.id, operation))
-    return DraftSnapshot(draft.revision, draft.operation, tuple(inputs),
-                         tuple(item.path for item in draft.items.values()))
+    return DraftSnapshot(draft.revision, tuple(inputs), tuple(item.path for item in draft.items.values()))
 
 
-def requested_destination(source: DraftInput, operation, index):
-    from media_wrapper.domain.containers import CONTAINERS
-    options = source.options
+def requested_destination(options: DraftOptions, source: Path, operation, index):
     if options.output_override:
         return Path(options.output_override).expanduser().absolute()
-    folder = Path(options.folder).expanduser().absolute() if options.folder.strip() else source.path.parent
+    folder = Path(options.folder).expanduser().absolute() if options.folder.strip() else source.parent
     suffix = CONTAINERS[options.request.container].extension
-    return folder / draft_output_name(options.template, source.path, operation, index, suffix)
-
-
-def draft_size_note(media, options):
-    """Filesystem-free estimate using the same existing execution/size policies."""
-    from media_wrapper.application.size_estimate import (
-        estimate_output,
-        estimate_plan_size,
-    )
-    request = options.request
-    if request.operation != MediaOperation.REMUX:
-        return estimate_output(media, request)
-    plan = OperationPlan(MediaOperation.REMUX, media, tuple(StreamSelection(i) for i, action in request.tracks if action != 'omit'),
-                         OutputTarget(request.destination, request.container))
-    size = estimate_plan_size(plan)
-    return t('Approximate output: {size} MiB; actual muxing size may differ.', size=f'{size / 1048576:.1f}') if size is not None else 'Size unknown until encoded.'
+    return folder / draft_output_name(options.template, source, operation, index, suffix)
 
 
 def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved=(), event=None) -> PreparedDraft:
@@ -131,7 +107,7 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
                 raise PlanValidationError(ValidationCode.INPUT, source.probe_error or 'Inspect this source first.')
             if source.already_queued:
                 raise ValueError('These settings were already added to the queue. Change settings to create another job.')
-            destination = requested_destination(source, source.operation or snapshot.operation, index)
+            destination = requested_destination(source.options, source.path, source.operation, index)
             validate_output_name(destination)
             destinations[source.id] = destination
         except (ValueError, OSError) as error:
@@ -145,7 +121,7 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
     results = []
     next_numbers = {}
     for source in snapshot.inputs:
-        operation = source.operation or snapshot.operation
+        operation = source.operation
         destination = destinations.get(source.id)
         try:
             if event.is_set():
@@ -196,23 +172,18 @@ def prepare_draft(snapshot: DraftSnapshot, binaries, capabilities=None, reserved
             available = batch.encoders_for(plan)
             preview = prepare_operation(plan, available_encoders=available)
             validated = replace(preview, output=target)
-            commands = CommandBuilder().build_passes(binaries.ffmpeg, preview, available,
-                                                     preview.output.execution_path.with_suffix('.passlog'))
+            commands = build_passes(binaries.ffmpeg, preview, available,
+                                    preview.output.execution_path.with_suffix('.passlog'))
             excluded = {index for index, action in request.tracks if action == 'omit'}
             warnings = list(operation_warnings(validated))
             if excluded:
                 warnings.append('Excluded tracks: ' + ', '.join(
                     f'#{track.index} {media.stream_role(track)}' + (f' ({track.title})' if track.title else '')
                     for track in media.streams if track.index in excluded))
-            validation = FileValidation(source.path, destination, request.container.value,
-                                        operation.value,
-                                        tuple(f'Stream {s.index}: {s.profile.encoder}' for s in validated.streams),
-                                        warnings=tuple(warnings),
-                                        commands=tuple(tuple(c) for c in commands))
+            validation = FileValidation(destination, warnings=tuple(warnings), commands=tuple(tuple(c) for c in commands))
             results.append(PreparedItem(source, validation, validated, fingerprint))
         except OperationCancelled:
             raise
         except Exception as error:  # noqa: BLE001 - per-source isolation is intentional
-            container = source.options.request.container.value if source.options else ''
-            results.append(PreparedItem(source, blocked(source.path, destination, container, operation.value, error)))
+            results.append(PreparedItem(source, blocked(destination, error)))
     return PreparedDraft(snapshot, tuple(results))

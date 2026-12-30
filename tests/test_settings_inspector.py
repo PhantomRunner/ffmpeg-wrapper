@@ -14,7 +14,7 @@ def test_mixed_field_edit_preserves_other_values_and_remux_has_no_encoder(tmp_pa
     draft.patch('crf', 30, (a.id,))
     inspector = SettingsInspector()
     inspector.field_changed.connect(draft.patch)
-    inspector.render(draft)
+    inspector.render(draft, None, {})
     quality = inspector.fields['crf'].control
     assert quality.value() == quality.minimum()
     inspector.fields['audio_bitrate'].control.setValue(192)
@@ -24,15 +24,15 @@ def test_mixed_field_edit_preserves_other_values_and_remux_has_no_encoder(tmp_pa
     container.setCurrentIndex(container.findData(Container.MP4))
     assert a.options[draft.operation].request.container is Container.MP4
     draft.operation = MediaOperation.REMUX
-    inspector.render(draft)
+    inspector.render(draft, None, {})
     assert inspector.fields['crf'].isHidden()
     assert inspector.fields['video_encoder'].isHidden()
     assert inspector.fields['hardware_mode'].isHidden()
     inspector.tabs.setCurrentIndex(1)
     assert inspector.groups['audio'][0].isHidden() and not inspector.groups['media'][0].isHidden()
     draft.scope = EditScope.SELECTED
-    draft.selected = ()
-    inspector.render(draft)
+    draft.selected_outputs = ()
+    inspector.render(draft, None, {})
     assert not inspector.config.isEnabled()
     inspector.close()
     app.processEvents()
@@ -41,11 +41,11 @@ def test_mixed_field_edit_preserves_other_values_and_remux_has_no_encoder(tmp_pa
 def test_stream_change_is_explicitly_per_file(tmp_path):
     app = QApplication.instance() or QApplication([])
     draft, (a, b) = draft_pair(tmp_path)
-    draft.selected = (b.id,)
+    draft.focus_output(b.id)
     inspector = SettingsInspector()
     seen = []
     inspector.streams_changed.connect(lambda item_id, tracks: seen.append((item_id, tracks)))
-    inspector.render(draft)
+    inspector.render(draft, None, {})
     inspector.tracks.cellWidget(0, 1).setCurrentIndex(0)
     assert seen == [(b.id, ((3, 'omit'),))]
     assert a.options[draft.operation].request.tracks == ((0, 'copy'),)

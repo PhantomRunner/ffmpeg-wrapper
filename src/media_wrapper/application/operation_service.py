@@ -2,10 +2,11 @@
 from dataclasses import replace
 from uuid import uuid4
 
-from media_wrapper.application.operation_validation import validate_paths, validate_plan
+from media_wrapper.application.operation_validation import validate_paths
 from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.operation_policy import (
     color_conversion_filter,
+    validate_plan,
     video_pixel_format,
 )
 from media_wrapper.domain.operations import OperationPlan, PreservationPolicy

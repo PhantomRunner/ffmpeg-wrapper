@@ -11,10 +11,8 @@ from media_wrapper.domain.workbench_preferences import DEFAULT_PALETTE
 from media_wrapper.ui.theme.tokens import (
     BODY_SIZE,
     CONTROL_HEIGHT,
-    PADDING,
     RADIUS,
     SHADES,
-    SPACING,
     palette_colors,
 )
 
@@ -48,11 +46,9 @@ def stylesheet(scheme: str = 'dark') -> str:
     assets = {name: str(resource.joinpath(filename)).replace('\\', '/') for name, filename in (
         ('check_icon', check), ('minus_icon', prefix + 'minus.svg'),
         ('chevron_down', prefix + 'chevron-down.svg'), ('chevron_up', prefix + 'chevron-up.svg'),
-        ('chevron_right', prefix + 'chevron-right.svg'), ('close_icon', prefix + 'close.svg'),
+        ('chevron_right', prefix + 'chevron-right.svg'),
     )}
-    return Template(source).substitute(**colors, **assets, body_size=BODY_SIZE,
-                                       control_height=CONTROL_HEIGHT, spacing=SPACING,
-                                       padding=PADDING, radius=RADIUS)
+    return Template(source).substitute(**colors, **assets, control_height=CONTROL_HEIGHT, radius=RADIUS)
 
 
 def apply_theme(window: QWidget, mode: str = 'dark', palette_name: str = DEFAULT_PALETTE) -> None:
@@ -64,7 +60,6 @@ def apply_theme(window: QWidget, mode: str = 'dark', palette_name: str = DEFAULT
     window.setProperty('themeMode', mode)
     window.setProperty('themePalette', palette_name)
     window.setProperty('themeResolved', scheme)
-    window.setProperty('themeStatusColors', {key: colors[key] for key in ('success', 'processing', 'warning', 'error')})
     # Widgets do not own their QStyle. Keep it alive until after Qt destroys
     # their children, including the short-lived static message boxes.
     if not hasattr(app, 'studio_style'):
@@ -94,3 +89,11 @@ def apply_theme(window: QWidget, mode: str = 'dark', palette_name: str = DEFAULT
         palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(colors['secondary']))
     window.setPalette(palette)
     window.setStyleSheet(stylesheet(scheme))
+
+
+def set_style_property(widget: QWidget, name: str, value) -> None:
+    """The style sheet selects by properties, but notices a change only when asked."""
+    if widget.property(name) != value:
+        widget.setProperty(name, value)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)

@@ -24,3 +24,4 @@ class InspectionRecord:
     status: InspectionStatus
     media: MediaFile | None = None
     error: str | None = None
+    fingerprint: tuple[int, int] | None = None

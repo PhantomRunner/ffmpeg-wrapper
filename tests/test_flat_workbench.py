@@ -4,6 +4,8 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
+from conftest import add_job
+
 from media_wrapper.domain.draft import EditScope
 from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.tasks import TaskStatus
@@ -66,7 +68,7 @@ def test_scope_does_not_follow_table_selection_and_pages_hide_workspace_actions(
     window.sources.table.selectRow(0)
     app.processEvents()
     assert window.draft.scope is EditScope.ACTIVE
-    assert len(window.draft.selected) == 1
+    assert len(window.draft.selected_outputs) == 1
     assert window.inspector.tracks.rowCount() == 1
     for route in ('settings', 'queue'):
         window.shell.set_page(route)
@@ -84,7 +86,7 @@ def test_settings_change_during_preparation_cannot_enqueue(flat_window, sample, 
     def delayed(*args, **kwargs):
         time.sleep(.05)
         return original(*args, **kwargs)
-    monkeypatch.setattr(draft_service, 'prepare_draft', delayed)
+    monkeypatch.setattr('media_wrapper.ui.draft_controller.prepare_draft', delayed)
     controller.prepare('start')
     controller.patch('template', '{name}_later')
     wait(app, lambda: not controller.busy)
@@ -102,7 +104,7 @@ def test_only_the_page_in_front_is_refreshed_and_another_one_when_opened(flat_wi
         monkeypatch.setattr(target, method, lambda *args, name=name, original=original: (rendered.append(name), original(*args)))
     window.render()
     assert rendered == ['home']
-    record = window.controller.queue.add(sample[1], sample[0])
+    record = add_job(window.controller.queue, sample[1], sample[0])
     window.controller.changed.emit()
     window.render()
     assert set(rendered) == {'home'} and window.queue_page.model.rowCount() == 0

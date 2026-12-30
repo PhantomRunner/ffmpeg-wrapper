@@ -20,6 +20,7 @@ from media_wrapper.i18n import t
 from media_wrapper.ui.localize import localize
 from media_wrapper.ui.theme import apply_theme, theme_colors
 from media_wrapper.ui.theme.icons import icon
+from media_wrapper.ui.widgets.window_resize import WindowResize
 
 
 @contextmanager
@@ -133,8 +134,6 @@ class DialogTheme(QObject):
         return False
 
     def decorate(self, dialog: QDialog) -> None:
-        from media_wrapper.ui.widgets.window_resize import WindowResize
-
         dialog.setProperty('studioDialog', True)
         localize(dialog)
         dialog.setWindowFlag(Qt.WindowType.FramelessWindowHint)

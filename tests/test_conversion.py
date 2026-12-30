@@ -6,6 +6,8 @@ from threading import Event
 
 import pytest
 from PySide6.QtWidgets import QApplication
+from conftest import build_command
+
 from test_operation_task import wait
 
 from media_wrapper.application.conversion_service import (
@@ -22,7 +24,7 @@ from media_wrapper.domain.operations import (
 )
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskRecord, TaskStatus
-from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
+from media_wrapper.infrastructure.ffmpeg.command_builder import build_passes
 from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders, parse_encoders
 
 
@@ -56,7 +58,7 @@ def test_invalid_video_options(video_sample, profile):
     _, base = video_sample
     plan = conversion_plan(base.media, ConversionRequest(base.output.path, base.output.container, ((0, 'libx264'),)))
     with pytest.raises(PlanValidationError):
-        CommandBuilder().build(base.media.path, replace(plan, streams=(StreamSelection(0, profile),)), frozenset({'libx264'}))
+        build_command(base.media.path, replace(plan, streams=(StreamSelection(0, profile),)), frozenset({'libx264'}))
 
 
 @pytest.mark.parametrize('encoder', ['libx264', 'libx265'])
@@ -65,7 +67,7 @@ def test_quality_and_preset_options(video_sample, encoder):
     request = ConversionRequest(base.output.path, base.output.container, ((0, encoder), (1, 'aac')),
                                 mode='quality', crf=28, preset='slow', audio_quality=3)
     plan = conversion_plan(base.media, request)
-    command = CommandBuilder().build(base.media.path, plan, frozenset({encoder, 'aac'}))
+    command = build_command(base.media.path, plan, frozenset({encoder, 'aac'}))
     assert command[command.index('-crf:0') + 1] == '28'
     assert command[command.index('-preset:0') + 1] == 'slow'
     assert command[command.index('-q:1') + 1] == '3'
@@ -79,7 +81,7 @@ def test_conflicting_quality_options(video_sample, profile):
     _, base = video_sample
     plan = conversion_plan(base.media, ConversionRequest(base.output.path, base.output.container, ((0, 'libx264'),)))
     with pytest.raises(PlanValidationError):
-        CommandBuilder().build(base.media.path, replace(plan, streams=(StreamSelection(0, profile),)), frozenset({'libx264', 'libx265', 'ffv1'}))
+        build_command(base.media.path, replace(plan, streams=(StreamSelection(0, profile),)), frozenset({'libx264', 'libx265', 'ffv1'}))
 
 
 def test_target_size_estimate_and_two_pass(video_sample):
@@ -90,7 +92,7 @@ def test_target_size_estimate_and_two_pass(video_sample):
     plan = apply_target_size(conversion_plan(base.media, request))
     assert plan.two_pass and plan.streams[0].profile.crf is None
     assert plan.streams[0].profile.bitrate == int(100000 * 8 * .98 / base.media.duration - 128000)
-    commands = CommandBuilder().build_passes(base.media.path, plan, frozenset({'libx264', 'aac'}), base.output.path.with_suffix('.log'))
+    commands = build_passes(base.media.path, plan, frozenset({'libx264', 'aac'}), base.output.path.with_suffix('.log'))
     assert len(commands) == 2
     assert commands[0][commands[0].index('-pass:0') + 1] == '1'
     assert commands[1][commands[1].index('-pass:0') + 1] == '2'
@@ -113,7 +115,7 @@ def test_both_passes_see_the_same_frames(video_sample, tmp_path, container):
     output = (tmp_path / 'result').with_suffix('.mkv' if container == Container.MATROSKA else f'.{container.value}')
     plan = apply_target_size(conversion_plan(MediaService(binaries).inspect(source), ConversionRequest(
         output, container, ((0, 'libx264'),), mode='target', target_size_bytes=200000)))
-    for command in CommandBuilder().build_passes(binaries.ffmpeg, plan, frozenset({'libx264'}), tmp_path / 'passes'):
+    for command in build_passes(binaries.ffmpeg, plan, frozenset({'libx264'}), tmp_path / 'passes'):
         subprocess.run(command, check=True, timeout=30, capture_output=True)
     analysed = [line for line in (tmp_path / 'passes-0.log').read_text().splitlines() if line.startswith('in:')]
     counted = subprocess.run([str(binaries.ffprobe), '-v', 'error', '-count_frames', '-select_streams', 'v', '-show_entries',
@@ -218,9 +220,9 @@ def test_unknown_encoder_and_incompatible_audio_are_rejected(sample):
     request = ConversionRequest(base.output.path, base.output.container, ((0, 'aac'),))
     plan = conversion_plan(base.media, request)
     with pytest.raises(PlanValidationError, match='unavailable'):
-        CommandBuilder().build(base.media.path, plan)
+        build_command(base.media.path, plan)
     from media_wrapper.domain.remux import Container
     copied = conversion_plan(base.media, replace(request, tracks=((0, 'copy'),), container=Container.MP4,
                                                 destination=base.output.path.with_suffix('.mp4')))
     with pytest.raises(PlanValidationError, match='unsupported'):
-        CommandBuilder().build(base.media.path, copied)
+        build_command(base.media.path, copied)

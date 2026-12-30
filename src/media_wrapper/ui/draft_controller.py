@@ -1,7 +1,6 @@
 """GUI-thread draft coordinator; services and queue execution have separate lifetimes."""
 from dataclasses import replace
 from threading import Event
-from types import SimpleNamespace
 
 from PySide6.QtCore import (
     QFileSystemWatcher,
@@ -12,16 +11,16 @@ from PySide6.QtCore import (
     Slot,
 )
 
+from media_wrapper.application.draft_service import prepare_draft, snapshot_draft
 from media_wrapper.application.import_service import discover_sources
 from media_wrapper.application.task_queue import TaskQueue
 from media_wrapper.domain.draft import DraftState
 from media_wrapper.domain.inspection import InspectionRecord, InspectionStatus
+from media_wrapper.domain.named_presets import apply_named_preset
+from media_wrapper.domain.tasks import TERMINAL, TaskStatus
 from media_wrapper.i18n import t
-from media_wrapper.ui.workers import (
-    DetectionWorker,
-    DraftInspectionWorker,
-    ServiceWorker,
-)
+from media_wrapper.infrastructure.ffmpeg.binary_resolver import resolve
+from media_wrapper.ui.workers import InspectionWorker, ServiceWorker
 
 
 class BackgroundCall(QObject):
@@ -92,9 +91,9 @@ class DraftController(QObject):
     update_progress = Signal(float)
     binaries_ready = Signal(object)
 
-    def __init__(self, parent=None, *, multiple_outputs=False):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.draft = DraftState(multiple_outputs=multiple_outputs)
+        self.draft = DraftState()
         self.queue = TaskQueue(self)
         self.queue.changed.connect(self._queue_changed)
         self.binaries = None
@@ -119,10 +118,6 @@ class DraftController(QObject):
     @property
     def busy(self):
         return bool(self.calls)
-
-    @property
-    def state(self):
-        return SimpleNamespace(busy=self.busy or self.queue.running, binaries=self.binaries, status=self.status)
 
     def launch(self, role, worker, callback, on_error=None):
         if role in self.calls:
@@ -158,7 +153,7 @@ class DraftController(QObject):
             self.import_sources(paths, recursive=recursive)
         self.changed.emit()
 
-    def detect(self, mode='external', directory=None):
+    def detect(self, mode, directory):
         if 'detect' in self.calls:
             return
         self.generation += 1
@@ -168,7 +163,8 @@ class DraftController(QObject):
         self.draft.revision += 1
         self.status = 'Detecting FFmpeg and FFprobe…'
         generation = self.generation
-        self.launch('detect', DetectionWorker(mode, directory), lambda binaries: self._detected(binaries, generation))
+        self.launch('detect', ServiceWorker(lambda: resolve(mode, directory), 'Binary detection'),
+                    lambda binaries: self._detected(binaries, generation))
 
     def _detected(self, binaries, generation):
         if generation != self.generation:
@@ -216,23 +212,15 @@ class DraftController(QObject):
         if not paths:
             return
         self.probe_cancel = Event()
-        worker = DraftInspectionWorker(self.binaries, paths, self.probe_cancel)
-        generation = self.generation
+        worker = InspectionWorker(self.binaries, paths, self.probe_cancel)
         for path in paths:
             self.draft.inspected(InspectionRecord(path, InspectionStatus.PENDING))
-        self.launch('probe', worker, lambda results: self._probe_finished(generation, results))
-
-    def _probe_finished(self, generation, results):
-        if generation == self.generation:
-            for record, fingerprint in results:
-                self._accept_inspection(record, fingerprint)
-        self._start_probe()
+        self.launch('probe', worker, lambda _result: self._start_probe())
 
     @Slot(int, object)
-    def _progress(self, generation, value):
+    def _progress(self, generation, record):
         if generation == self.generation:
-            record, fingerprint = value
-            self._accept_inspection(record, fingerprint)
+            self._accept_inspection(record)
             self.changed.emit()
 
     @Slot(int, object)
@@ -243,13 +231,11 @@ class DraftController(QObject):
     def _updating(self, _generation, fraction):
         self.update_progress.emit(fraction)
 
-    def _accept_inspection(self, record, fingerprint=None):
+    def _accept_inspection(self, record):
         item_id = self.draft._paths.get(record.path)
-        fresh = item_id is not None and not self.draft.items[item_id].options
+        fresh = item_id is not None and not self.draft.outputs_for(item_id)[0].options
         self.draft.inspected(record)
-        if fingerprint and item_id in self.draft.items:
-            self.draft.items[item_id].fingerprint = fingerprint
-        if fresh and item_id in self.draft.items and self.draft.items[item_id].inspected:
+        if fresh and self.draft.items[item_id].inspected:
             for output in self.draft.outputs_for(item_id):
                 for operation, options in output.options.items():
                     template = self.defaults.get('template', options.template) if output.number == 1 else options.template
@@ -260,8 +246,7 @@ class DraftController(QObject):
                         auto_number=self.defaults.get('auto_number', False),
                     )
                 output.defaults.update(output.options)
-            if self.draft.multiple_outputs and self.default_preset:
-                from media_wrapper.domain.named_presets import apply_named_preset
+            if self.default_preset:
                 primary = self.draft.outputs_for(item_id)[0]
                 try:
                     apply_named_preset(self.draft, self.default_preset, (primary.id,))
@@ -287,13 +272,10 @@ class DraftController(QObject):
             self.changed.emit()
 
     def reserved(self):
-        from media_wrapper.domain.tasks import TaskStatus
         return tuple(r.plan.output.path for r in self.queue.records
                      if r.status in (TaskStatus.PENDING, TaskStatus.PREPARING, TaskStatus.RUNNING))
 
     def remove_pending(self, selected):
-        from media_wrapper.domain.tasks import TERMINAL
-
         removed = set(self.queue.remove_pending(tuple(record.id for record in selected)))
         if not removed:
             return
@@ -301,7 +283,7 @@ class DraftController(QObject):
         remaining = {(r.plan.output_id, r.plan.operation) for r in self.queue.records if r.status not in TERMINAL}
         for record in selected:
             if record.id in removed and (record.plan.output_id, record.plan.operation) not in remaining:
-                output = self.draft.outputs.get(record.plan.output_id) or self.draft.items.get(record.plan.output_id)
+                output = self.draft.outputs.get(record.plan.output_id)
                 if output is not None:
                     output.queued.pop(record.plan.operation, None)
         self.invalidate()
@@ -325,10 +307,6 @@ class DraftController(QObject):
             self.prepare('validate')
 
     def prepare(self, action='validate', output_ids=None):
-        from media_wrapper.application.draft_service import (
-            prepare_draft,
-            snapshot_draft,
-        )
         if 'prepare' in self.calls:
             self.notice.emit('Validation is already running.')
             return
@@ -383,7 +361,7 @@ class DraftController(QObject):
             self.changed.emit()
             return ()
         for item, record in zip(ready, records, strict=False):
-            target = self.draft.outputs.get(item.source.id) or self.draft.items.get(item.source.id)
+            target = self.draft.outputs.get(item.source.id)
             if target is not None and record.plan.output.path == item.plan.output.path:
                 target.queued[item.plan.operation] = item.source.options
         self.draft.revision += 1

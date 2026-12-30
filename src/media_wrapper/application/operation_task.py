@@ -34,7 +34,7 @@ from media_wrapper.domain.progress import Progress
 from media_wrapper.domain.target_size import tighten_target_size
 from media_wrapper.domain.tasks import StagedOutput, TaskRecord, TaskStatus
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
-from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
+from media_wrapper.infrastructure.ffmpeg.command_builder import build_passes
 from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
 from media_wrapper.infrastructure.ffmpeg.gpu_probe import test_gpu_encoder
 from media_wrapper.infrastructure.ffmpeg.muxers import require_muxer
@@ -162,7 +162,7 @@ class OperationTask(QObject):
             if self._pass_directory is None:
                 self._pass_directory = Path(tempfile.mkdtemp(prefix='media-wrapper-pass-'))
             prefix = self._pass_directory / f'pass-{self._corrections}'
-        commands = CommandBuilder().build_passes(self.binaries.ffmpeg, plan, self._available_encoders, prefix)
+        commands = build_passes(self.binaries.ffmpeg, plan, self._available_encoders, prefix)
         self._remaining_commands = commands[1:]
         return commands[0]
 
@@ -301,9 +301,8 @@ class OperationTask(QObject):
                 raise OutputVerificationError(f'Full decode could not finish: {error}') from error
         self._check_verified_paths(plan, staged_file)
         self._retain_output(plan, staged_file)
-        before_publication = getattr(self.record, 'before_publication', None)
-        if before_publication is not None:
-            before_publication(temporary, output.path, info)
+        if self.record.before_publication is not None:
+            self.record.before_publication(temporary, output.path, info)
             self._check_verified_paths(plan, staged_file)
         warning = publish_output(temporary, output.path)
         self.record.recoverable_output = None

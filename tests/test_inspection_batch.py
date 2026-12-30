@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from media_wrapper.application.inspection_batch import InspectionBatch
+from media_wrapper.application.inspection_batch import inspect_batch
 from media_wrapper.application.media_service import MediaService
 from media_wrapper.domain.inspection import InspectionStatus as Status
 from media_wrapper.domain.inspection import OperationCancelled
@@ -15,7 +15,16 @@ from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
 from media_wrapper.infrastructure.ffmpeg.probe_service import run_cancellable_probe
 
 
-def test_batch_preserves_success_and_continues_after_failure(monkeypatch, caplog):
+@pytest.fixture
+def files(tmp_path):
+    def create(*names):
+        for name in names:
+            (tmp_path / name).touch()
+        return tuple(tmp_path / name for name in names)
+    return create
+
+
+def test_batch_preserves_success_and_continues_after_failure(files, monkeypatch, caplog):
     service = MediaService(Binaries(Path('ffmpeg'), Path('ffprobe'), 'test'))
     def inspect(path, cancel_event=None):
         if path.name == 'bad':
@@ -23,15 +32,17 @@ def test_batch_preserves_success_and_continues_after_failure(monkeypatch, caplog
         return MediaFile(path)
     monkeypatch.setattr(service, 'inspect', inspect)
     events = []
-    results = InspectionBatch(service).run(tuple(map(Path, ['first', 'bad', 'last'])), threading.Event(), events.append)
+    inspect_batch(service, files('first', 'bad', 'last'), threading.Event(), events.append)
+    results = events[1::2]
     assert [result.status for result in results] == [Status.COMPLETED, Status.FAILED, Status.COMPLETED]
     assert [event.status for event in events] == [Status.RUNNING, Status.COMPLETED, Status.RUNNING, Status.FAILED,
                                                 Status.RUNNING, Status.COMPLETED]
     assert 'bad media' in results[1].error
+    assert results[0].fingerprint and results[1].fingerprint is None
     assert len(caplog.records) == 1
 
 
-def test_cancel_keeps_completed_results_and_does_not_launch_pending(monkeypatch):
+def test_cancel_keeps_completed_results_and_does_not_launch_pending(files, monkeypatch):
     service = MediaService(Binaries(Path('ffmpeg'), Path('ffprobe'), 'test'))
     calls = []
     def inspect(path, cancel_event=None):
@@ -41,7 +52,9 @@ def test_cancel_keeps_completed_results_and_does_not_launch_pending(monkeypatch)
             raise OperationCancelled()
         return MediaFile(path)
     monkeypatch.setattr(service, 'inspect', inspect)
-    results = InspectionBatch(service).run(tuple(map(Path, ['first', 'second', 'third'])), threading.Event(), lambda _: None)
+    events = []
+    inspect_batch(service, files('first', 'second', 'third'), threading.Event(), events.append)
+    results = [event for event in events if event.status != Status.RUNNING]
     assert calls == ['first', 'second']
     assert [r.status for r in results] == [Status.COMPLETED, Status.CANCELLED, Status.CANCELLED]
     assert results[0].media is not None
@@ -139,12 +152,13 @@ def test_missing_probe_executable_in_cancellable_mode(tmp_path):
         service.inspect(source, threading.Event())
 
 
-def test_cancel_racing_with_probe_error_is_not_logged_as_failure(monkeypatch, caplog):
+def test_cancel_racing_with_probe_error_is_not_logged_as_failure(files, monkeypatch, caplog):
     service = MediaService(Binaries(Path('ffmpeg'), Path('ffprobe'), 'test'))
     def inspect(path, cancel_event=None):
         cancel_event.set()
         raise RuntimeError('process exited during cancellation')
     monkeypatch.setattr(service, 'inspect', inspect)
-    results = InspectionBatch(service).run((Path('one'),), threading.Event(), lambda _: None)
-    assert results[0].status == Status.CANCELLED
+    events = []
+    inspect_batch(service, files('one'), threading.Event(), events.append)
+    assert events[-1].status == Status.CANCELLED
     assert not caplog.records

@@ -10,7 +10,6 @@ from media_wrapper.domain.draft import EditScope
 from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskStatus
-from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
 from media_wrapper.infrastructure.app_paths import AppPaths
 from media_wrapper.infrastructure.download import secure_context
 from media_wrapper.infrastructure.json_documents import write_document
@@ -20,7 +19,6 @@ def verify_installation(source: Path, directory: Path) -> int:
     """Caller supplies a generated audio/video fixture and a new empty directory."""
     from media_wrapper.application.settings_service import SettingsService
     from media_wrapper.infrastructure.diagnostics import configure_logging
-    from media_wrapper.infrastructure.history_repository import HistoryRepository
     from media_wrapper.infrastructure.installation_guard import InstallationGuard
     from media_wrapper.infrastructure.queue_store import QueueStore
     from media_wrapper.infrastructure.settings_repository import SettingsRepository
@@ -40,12 +38,11 @@ def verify_installation(source: Path, directory: Path) -> int:
     guard = InstallationGuard()
     paths = AppPaths(directory / 'config', directory / 'data')
     diagnostics = configure_logging(paths)
-    history = HistoryRepository(paths.data_dir / 'history.json')
     queue_storage = paths.data_dir / 'queue.sqlite3', paths.data_dir / 'logs' / 'attempts'
     window = MainWindow(diagnostics.status,
-                        SettingsService(SettingsRepository(paths.settings_file), WorkbenchPreferences),
+                        SettingsService(SettingsRepository(paths.settings_file)),
                         QSettings(str(paths.config_dir / 'layout.ini'), QSettings.Format.IniFormat),
-                        history_repository=history, queue_storage=queue_storage)
+                        queue_storage=queue_storage)
     app.aboutToQuit.connect(window.deleteLater)
     window.show()
     stage, immutable = 'detect', False
@@ -97,7 +94,7 @@ def verify_installation(source: Path, directory: Path) -> int:
             QTimer.singleShot(25, advance)
             return
         if stage == 'detect':
-            if not window.binaries or not controller.queue.persistent:
+            if not window.binaries or controller.queue.persistence_error:
                 finish(2, controller.queue.persistence_error or controller.status)
                 return
             controller.import_sources((source,))

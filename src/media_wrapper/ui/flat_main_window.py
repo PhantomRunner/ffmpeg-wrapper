@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -24,22 +25,39 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from media_wrapper.domain.draft import DraftState, default_options
-from media_wrapper.domain.goals import clean_options
+from media_wrapper.application.capability_service import scan_capabilities
+from media_wrapper.application.diagnostic_service import (
+    diagnostic_snapshot,
+    export_diagnostics,
+    set_log_level,
+)
+from media_wrapper.application.draft_service import requested_destination
+from media_wrapper.application.import_service import MEDIA_EXTENSIONS
+from media_wrapper.application.profile_service import export_profile, import_profile
+from media_wrapper.application.queue_document_service import load_queue_snapshot, save_queue
+from media_wrapper.application.retry_service import prepare_retries
+from media_wrapper.application.size_estimate import estimate_output
+from media_wrapper.domain.draft import DraftState
+from media_wrapper.domain.inspection import InspectionStatus
+from media_wrapper.domain.named_presets import apply_named_preset, capture_preset, factory_presets
 from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.remux import Container
 from media_wrapper.domain.tasks import TaskStatus
-from media_wrapper.domain.workbench_preferences import DEFAULT_PALETTE, WorkbenchPreferences
+from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
 from media_wrapper.i18n import t, tn
 from media_wrapper.infrastructure.ffmpeg.installer import (
     install_ffmpeg,
     linux_command,
     package_for_platform,
 )
+from media_wrapper.infrastructure.history_repository import read_history
 from media_wrapper.ui.draft_controller import DraftController
 from media_wrapper.ui.home_page import HomePage
 from media_wrapper.ui.home_session import HomeSession
+from media_wrapper.ui.inspection_presenter import format_inspection
 from media_wrapper.ui.localize import localize
+from media_wrapper.ui.preset_dialog import PresetDialog
+from media_wrapper.ui.queue_actions import handle_queue_action
 from media_wrapper.ui.queue_page import TERMINAL, QueuePage
 from media_wrapper.ui.run_monitor import RunMonitor
 from media_wrapper.ui.settings_inspector import SettingsInspector
@@ -54,18 +72,17 @@ from media_wrapper.ui.widgets.controls import ActionButton
 from media_wrapper.ui.widgets.motion import set_motion
 from media_wrapper.ui.widgets.setup_card import SetupCard
 from media_wrapper.ui.widgets.theme_wash import ThemeWash
-from media_wrapper.ui.workers import CapabilityWorker, DownloadWorker
+from media_wrapper.ui.workers import DownloadWorker, ServiceWorker
 
 
 def media_file_filter():
-    from media_wrapper.application.import_service import MEDIA_EXTENSIONS
     patterns = ' '.join(f'*.{extension}' for extension in sorted(MEDIA_EXTENSIONS))
     return f"{t('Video and audio')} ({patterns});;{t('All files')} (*)"
 
 
 class MainWindow(QMainWindow):
     def __init__(self, diagnostic_status='', settings_service=None, layout_settings: QSettings | None = None,
-                 history_repository=None, preset_repository=None, queue_storage=None, tools_dir=None,
+                 legacy_history=None, preset_repository=None, queue_storage=None, tools_dir=None,
                  installation=None, updates_dir=None):
         super().__init__()
         self.setWindowTitle('MediaWrapper')
@@ -74,48 +91,36 @@ class MainWindow(QMainWindow):
         self.settings_service = settings_service
         self.preferences_loaded = settings_service.load() if settings_service else WorkbenchPreferences()
         preferences = self.preferences_loaded
-        set_motion(getattr(preferences, 'motion', 'system'))
-        apply_theme(self, getattr(preferences, 'theme', 'system'), getattr(preferences, 'palette', DEFAULT_PALETTE))
+        set_motion(preferences.motion)
+        apply_theme(self, preferences.theme, preferences.palette)
         self.theme_wash = ThemeWash(self)
         QApplication.instance().styleHints().colorSchemeChanged.connect(self.system_theme_changed)
         self.resize(max(1024, preferences.width), max(680, preferences.height))
-        if not getattr(preferences, 'remember_window', True):
-            self.resize(1280, 800)
         self.messages = []
-        self.controller = DraftController(self, multiple_outputs=True)
+        self.controller = DraftController(self)
         if queue_storage:
             self.controller.queue.enable_persistence(*queue_storage)
         self.controller.defaults = {'container': Container(preferences.container),
-                                    'folder': getattr(preferences, 'output_folder', ''),
-                                    'template': getattr(preferences, 'naming_template', '{name}_{operation}'),
-                                    'auto_number': getattr(preferences, 'auto_number', False)}
+                                    'folder': preferences.output_folder,
+                                    'template': preferences.naming_template,
+                                    'auto_number': preferences.auto_number}
         self.run_monitor = RunMonitor(self, self.controller.queue)
         self.tools_dir, self.install_cancel = tools_dir, Event()
-        self.updates = Updates(self.controller, installation, updates_dir, getattr(preferences, 'auto_update', True), self)
+        self.updates = Updates(self.controller, installation, updates_dir, preferences.auto_update, self)
         self.updates.restart_ready.connect(self.restart)
         self.restart_command = None
         self._closing = self._detected_once = self._detect_again = False
         self._detected_generation = None
         self._exit_question = None
-        self.model = self.controller
         self.draft = self.controller.draft
-        route, self.draft.operation = WorkspaceLayout.legacy_route(preferences.page)
-        if isinstance(preferences, WorkbenchPreferences):
-            route, self.draft.operation = preferences.route, MediaOperation(preferences.operation)
-        if (layout_settings and getattr(settings_service, 'loaded_version', None) == 1
-                and str(layout_settings.value('workspace/version', '')) in ('1', '2', '3', '4')
-                and str(layout_settings.value('flat/version', '')) != WorkspaceLayout.VERSION):
-            try:
-                route, self.draft.operation = WorkspaceLayout.legacy_route(int(layout_settings.value('workspace/mode', preferences.page)))
-            except (TypeError, ValueError):
-                pass  # Invalid legacy geometry/mode resets to the migrated preferences.
+        self.draft.operation = MediaOperation(preferences.operation)
         self._rendering = False
         self._narrow_inspector = False
         self._inspector_key = None
         self._dialogs = []
         self.named_presets = {}
         self.preset_repository = preset_repository
-        self.presets_writable = True
+        self.presets_writable = preset_repository is not None
         self.workspace_page = QWidget()
         workspace = QVBoxLayout(self.workspace_page)
         workspace.setContentsMargins(0, 0, 0, 0)
@@ -173,10 +178,10 @@ class MainWindow(QMainWindow):
         self.settings_view = SettingsView(preferences, self.update_settings)
         self.settings_view.show_warning(settings_service.warning if settings_service and settings_service.warning else '')
         self.home = self.build_home(preferences)
-        self.shell = AppShell(self.workspace_page, self.queue_page, self.settings_view, results=True, home=self.home)
+        self.shell = AppShell(self.home, self.workspace_page, self.queue_page, self.settings_view)
         self.update_bar = UpdateBar(self.updates)
         self.shell.layout().insertWidget(1, self.update_bar)
-        self.shell.set_expert(getattr(preferences, 'expert', False))
+        self.shell.set_expert(preferences.expert)
         self.shell.page_changed.connect(lambda route: self.queue_page.set_results_mode(route == 'results'))
         self.setCentralWidget(self.shell)
         self.statusBar().showMessage(diagnostic_status)
@@ -197,7 +202,7 @@ class MainWindow(QMainWindow):
         self.toolbar.remove.clicked.connect(self.remove_selected)
         self.sources.files_dropped.connect(lambda paths: self.controller.import_sources(paths, recursive=self.include_subfolders.isChecked()))
         self.sources.model.inclusion_changed.connect(self.controller.include)
-        self.sources.selection_changed.connect(self.select_sources)
+        self.sources.selection_changed.connect(self.select_outputs)
         self.sources.output_focused.connect(self.focus_output)
         self.sources.source_inspected.connect(self.inspect_source)
         self.inspector.field_changed.connect(self.controller.patch)
@@ -207,7 +212,7 @@ class MainWindow(QMainWindow):
         self.inspector.streams_changed.connect(lambda item_id, tracks: self.controller.patch('tracks', tracks, (item_id,)))
         self.inspector.stream_profiles_changed.connect(lambda item_id, profiles: self.controller.patch('stream_profiles', profiles, (item_id,)))
         self.inspector.reset_field.connect(self.reset_field)
-        self.inspector.reset_all.connect(self.reset_all)
+        self.inspector.reset_all.connect(lambda: self.reset_options())
         self.inspector.preset_requested.connect(self.apply_preset)
         self.inspector.import_profile.connect(lambda: self.exchange_profile(True))
         self.inspector.export_profile.connect(lambda: self.exchange_profile(False))
@@ -225,7 +230,7 @@ class MainWindow(QMainWindow):
         settings.scan_button.clicked.connect(self.scan_capabilities)
         settings.cancel_scan.clicked.connect(lambda: self.capability_cancel.set())
         settings.export_diagnostics.clicked.connect(self.export_diagnostics)
-        settings.log_level.changed.connect(self.set_log_level)
+        settings.log_level.changed.connect(set_log_level)
         for row in (settings.theme, settings.palette_row):
             row.changed.connect(lambda key, row=row: self.theme_wash.change(self.change_theme, row.buttons[key]))
         settings.defaults_changed.connect(self.defaults_changed)
@@ -233,7 +238,7 @@ class MainWindow(QMainWindow):
         settings.messages.clicked.connect(
             lambda: self.show_text('Application messages', '\n\n'.join(self.messages) or t('No application messages.')))
         settings.gpu_device.textChanged.connect(self.invalidate_capabilities)
-        self.set_log_level(preferences.log_level)
+        set_log_level(preferences.log_level)
         for key, action in (('Ctrl+O', self.choose_files),
                             ('Ctrl+,', lambda: self.shell.set_page('settings')),
                             ('Alt+Home', lambda: self.shell.set_page('home')),
@@ -254,17 +259,17 @@ class MainWindow(QMainWindow):
             geometry = layout_settings.value('flat/geometry')
             if isinstance(geometry, QByteArray):
                 self.restoreGeometry(geometry)
-        self.shell.set_page(route)
+        self.shell.set_page(preferences.route)
         localize(self)
         self.render()
         self.shell.page_changed.connect(lambda _route: self.render())
         if queue_storage and self.controller.queue.persistence_error:
             queue_error = self.controller.queue.persistence_error
             self.show_notice(f'{diagnostic_status} {queue_error}'.strip())
-        self.history_sync = None
-        if history_repository:
-            from media_wrapper.ui.history_sync import HistorySync
-            self.history_sync = HistorySync(self.controller, history_repository)
+        if legacy_history and legacy_history.exists() and self.controller.queue.awaits_legacy_history:
+            self.controller.service(
+                'history', lambda: read_history(legacy_history), self.controller.queue.import_legacy_history,
+                lambda error: self.show_notice(t('History could not be loaded; its original file is preserved. ') + error))
         if preset_repository:
             self.controller.service('presets', preset_repository.read, self.presets_loaded, self.presets_failed)
         QTimer.singleShot(0, self.detect)
@@ -272,10 +277,6 @@ class MainWindow(QMainWindow):
     @property
     def binaries(self):
         return self.controller.binaries
-
-    @property
-    def thread(self):
-        return next((call.thread for call in self.controller.calls.values()), None)
 
     def schedule_render(self):
         if not self.render_timer.isActive():
@@ -324,7 +325,6 @@ class MainWindow(QMainWindow):
         self.render_output_preview(result if valid else None)
         included = [output for output in self.draft.outputs.values() if output.included]
         source_ids = dict.fromkeys(output.source_id for output in included)
-        from media_wrapper.domain.inspection import InspectionStatus
         included_sources = [self.draft.items[source_id] for source_id in source_ids]
         probing = sum(bool(item.inspection and item.inspection.status == InspectionStatus.RUNNING) for item in included_sources)
         waiting = sum(not item.inspection or item.inspection.status == InspectionStatus.PENDING for item in included_sources)
@@ -354,7 +354,7 @@ class MainWindow(QMainWindow):
         self.toolbar.remove.setEnabled(bool(self.sources.row_ids()))
         self.add_version.setEnabled(bool(self.sources.current_source_id()))
         self.source_details.setEnabled(bool(self.sources.current_source_id() or self.draft.inspector_source_id))
-        self.ffmpeg_setup.setVisible(not self.binaries and 'binaries' not in controller.calls)
+        self.ffmpeg_setup.setVisible(not self.binaries)
         self.cancel_probe.setVisible('probe' in controller.calls or 'import' in controller.calls)
         self.import_status.setText(tn('{n} input file', '{n} input files', len(self.draft.items)) +
                                    (t(' · Probing…') if 'probe' in controller.calls else ''))
@@ -365,11 +365,6 @@ class MainWindow(QMainWindow):
         self.settings_view.show_capabilities(controller.capabilities, 'capabilities' in controller.calls, bool(self.binaries))
 
     def render_output_preview(self, result):
-        from media_wrapper.application.draft_service import (
-            DraftInput,
-            draft_size_note,
-            requested_destination,
-        )
         output = self.draft.outputs.get(self.draft.active_output_id)
         options = output.options.get(output.operation) if output else None
         if not options:
@@ -385,13 +380,12 @@ class MainWindow(QMainWindow):
             prepared = next((i for i in result.items if i.source.id == output.id), None) if result else None
             index = next((i for i, entry in enumerate((o for o in self.draft.outputs.values() if o.included), 1)
                           if entry.id == output.id), 1)
-            candidate = DraftInput(output.id, item.path, output.revision, options)
-            destination = prepared.validation.destination if prepared else requested_destination(candidate, output.operation, index)
+            destination = prepared.validation.destination if prepared else requested_destination(options, item.path, output.operation, index)
             self.inspector.output_preview.set_content(
                 str(destination) if destination else 'Review output issues before processing.',
                 single_line=destination is not None,
             )
-            self.inspector.size_note.setText(t(draft_size_note(item.media, options)))
+            self.inspector.size_note.setText(t(estimate_output(item.media, options.request)))
         except ValueError as error:
             self.inspector.output_preview.set_content(str(error))
             self.inspector.size_note.clear()
@@ -449,9 +443,8 @@ class MainWindow(QMainWindow):
             self.draft.remove(sources)
         self.controller.changed.emit()
 
-    def select_sources(self, ids):
-        self.draft.selected = ids
-        self.draft.selected_outputs = self.sources.selected_output_ids()
+    def select_outputs(self, ids):
+        self.draft.selected_outputs = ids
         if not self._rendering:
             self.schedule_render()
 
@@ -487,7 +480,6 @@ class MainWindow(QMainWindow):
         item = self.draft.items.get(source_id)
         if item is None:
             return
-        from media_wrapper.ui.inspection_presenter import format_inspection
         self.draft.inspector_source_id = item.id
         details = format_inspection(item.media) if item.inspected else (
             item.inspection.error or item.inspection.status.value if item.inspection else t('Waiting for media inspection.'))
@@ -507,7 +499,7 @@ class MainWindow(QMainWindow):
             self.controller.service('inspection export', save, lambda path: self.show_notice(t('Saved: {path}', path=path)))
 
     def set_operation(self, operation):
-        self.draft.set_operation(operation)
+        self.draft.operation = operation
         self.controller.invalidate()
 
     def set_scope(self, scope):
@@ -515,24 +507,11 @@ class MainWindow(QMainWindow):
         self.render()
 
     def reset_field(self, name):
-        target_name = 'audio_quality' if name == 'audio_mode' else name
-        for output in self.draft.editable_outputs():
-            item = self.draft.items[output.source_id]
-            initial = output.defaults.get(output.operation) or default_options(item.media, output.operation)
-            if name in ('video_encoder', 'audio_encoder'):
-                kind = name.split('_')[0]
-                indices = {s.index for s in item.media.streams if s.kind == kind and not s.is_artwork}
-                value = next((encoder for index, encoder in initial.request.tracks if index in indices), 'copy')
-            elif name == 'target_size' and initial.request.target_size is None:
-                self.draft.patch('target_size_bytes', initial.request.target_size_bytes, (output.id,))
-                continue
-            else:
-                value = getattr(initial, target_name) if hasattr(initial, target_name) else getattr(initial.request, target_name)
-            self.draft.patch(target_name, value, (output.id,))
+        self.draft.reset_field(name)
         self.controller.changed.emit()
 
-    def reset_all(self):
-        self.draft.reset()
+    def reset_options(self, ids=None):
+        self.draft.reset(ids)
         self.controller.changed.emit()
 
     def primary_action(self):
@@ -657,7 +636,7 @@ class MainWindow(QMainWindow):
         menu.addAction(t('Add an output'), self.add_output)
         if output_id := index.data(SourceTreeModel.OUTPUT_ROLE):
             menu.addAction(t('Rename output…'), lambda: self.rename_output(output_id))
-        menu.addAction(t('Reset selected overrides'), lambda: self.reset_selected(self.sources.selected_output_ids()))
+        menu.addAction(t('Reset selected overrides'), lambda: self.reset_options(self.sources.selected_output_ids()))
         menu.addAction(t('Remove from workspace'), self.remove_selected)
         menu.exec(table.viewport().mapToGlobal(point))
 
@@ -668,10 +647,6 @@ class MainWindow(QMainWindow):
                     output.queued.clear()
         self.controller.pending_probe.extend(self.draft.items[i].path for i in ids if i in self.draft.items)
         self.controller._start_probe()
-
-    def reset_selected(self, ids):
-        self.draft.reset(ids)
-        self.controller.changed.emit()
 
     def detect(self):
         self._detected_once = True
@@ -714,17 +689,16 @@ class MainWindow(QMainWindow):
             self.defaults_changed()
 
     def scan_capabilities(self):
-        from threading import Event
         if 'capabilities' in self.controller.calls:
             self.show_notice('Capability scan is already running.')
             return
         if self.binaries:
             self.capability_cancel = Event()
             self.controller.capabilities = None
-            worker = CapabilityWorker(self.binaries, self.capability_cancel, self.settings_view.test_gpu.isChecked(),
-                                      self.settings_view.gpu_device.text().strip() or None)
-            generation, binaries = self.controller.generation, self.binaries
-            device = self.settings_view.gpu_device.text().strip()
+            generation, binaries, event = self.controller.generation, self.binaries, self.capability_cancel
+            test_gpu, device = self.settings_view.test_gpu.isChecked(), self.settings_view.gpu_device.text().strip()
+            worker = ServiceWorker(lambda: scan_capabilities(binaries.ffmpeg, event, test_gpu=test_gpu, device=device or None),
+                                   'Capability scan')
             self.controller.launch('capabilities', worker,
                                    lambda report: self.capabilities_ready(report, binaries, generation, device))
 
@@ -748,10 +722,9 @@ class MainWindow(QMainWindow):
         self.setup.folder_requested.connect(self.choose_ffmpeg_folder)
         self.setup.check_requested.connect(self.detect)
         self.controller.install_progress.connect(self.setup.show_progress)
-        self.home_session = HomeSession(self.controller, getattr(preferences, 'goal', 'store'),
-                                        clean_options(getattr(preferences, 'goal_options', {})), self)
+        self.home_session = HomeSession(self.controller, preferences.goal, preferences.goal_options, self)
         # The full list is shown until someone has started a run; later the last choice is enough.
-        home = HomePage(self.home_session, self.setup, first_run=not getattr(preferences, 'goal_used', False))
+        home = HomePage(self.home_session, self.setup, first_run=not preferences.goal_used)
         home.files_requested.connect(self.choose_files)
         home.folder_requested.connect(self.choose_folder)
         home.dropped.connect(self.controller.import_sources)
@@ -804,22 +777,16 @@ class MainWindow(QMainWindow):
         self.setup.show_idle()
         self.use_ffmpeg(folder)
 
-    def theme_mode(self):
-        return self.settings_view.theme.current if hasattr(self, 'settings_view') else self.property('themeMode') or 'system'
-
-    def theme_palette(self):
-        return self.settings_view.palette_row.current if hasattr(self, 'settings_view') else self.property('themePalette')
-
     def change_theme(self, *_):
         for window in (self, *self._dialogs):
             self.color(window)
         self.home.recolor()
 
     def color(self, window):
-        apply_theme(window, self.theme_mode(), self.theme_palette())
+        apply_theme(window, self.settings_view.theme.current, self.settings_view.palette_row.current)
 
     def system_theme_changed(self, *_):
-        if self.theme_mode() == 'system':
+        if self.settings_view.theme.current == 'system':
             self.theme_wash.change(self.change_theme)
 
     def defaults_changed(self, *_):
@@ -831,15 +798,7 @@ class MainWindow(QMainWindow):
                                         auto_number=settings.auto_number.isChecked())
         self.home_session.choose()
 
-    def set_log_level(self, level):
-        from media_wrapper.application.diagnostic_service import set_log_level
-        set_log_level(level)
-
     def export_diagnostics(self):
-        from media_wrapper.application.diagnostic_service import (
-            diagnostic_snapshot,
-            export_diagnostics,
-        )
         name, _ = QFileDialog.getSaveFileName(self, 'Export diagnostics to a new file', '', 'JSON (*.json)')
         if name:
             snapshot = diagnostic_snapshot(self.controller.queue.records, self.settings_view.private_diagnostics.isChecked())
@@ -847,8 +806,6 @@ class MainWindow(QMainWindow):
                                     lambda path: self.show_notice(t('Saved: {path}', path=path)))
 
     def queue_action(self, action):
-        from media_wrapper.ui.queue_actions import handle_queue_action
-
         if handle_queue_action(self, action):
             return
         queue = self.controller.queue
@@ -887,14 +844,13 @@ class MainWindow(QMainWindow):
                                            t('Remove finished records from the list ({count})? Source, output and partial files are preserved.', count=len(ids)),
                                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
-                self.clear_history(ids)
+                self.controller.queue.clear_history(ids)
         elif action == 'open' and len(selected) == 1 and selected[0].result:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(selected[0].plan.output.path.parent)))
         elif action in ('save', 'save_selected', 'load'):
             self.exchange_queue(action == 'load', selected_only=action == 'save_selected')
 
     def retry_records(self, records, cpu=False):
-        from media_wrapper.application.retry_service import prepare_retries
         if not self.binaries:
             self.show_notice('Detect current FFmpeg before retrying.')
             return
@@ -913,18 +869,7 @@ class MainWindow(QMainWindow):
 
         self.controller.service('retry', lambda: prepare_retries(records, binaries, reserved, cpu=cpu), ready)
 
-    def clear_history(self, ids):
-        if self.history_sync:
-            self.history_sync.clear(ids, self.controller.queue.clear_history)
-        else:
-            self.controller.queue.clear_history(ids)
-
     def exchange_queue(self, importing, *, selected_only=False):
-        from media_wrapper.application.queue_document_service import (
-            load_queue_snapshot,
-            save_queue,
-        )
-
         if importing and not self.binaries:
             self.show_notice('Detect FFmpeg first.')
             return
@@ -952,13 +897,11 @@ class MainWindow(QMainWindow):
             jobs = tuple(r for r in records if r.status != TaskStatus.COMPLETED)
             plans = tuple(r.plan for r in jobs)
             fingerprints = tuple(r.source_fingerprint for r in jobs)
-            self.controller.service('queue document', lambda: save_queue(Path(name), plans, fingerprints=fingerprints),
+            self.controller.service('queue document', lambda: save_queue(Path(name), plans, fingerprints),
                                     lambda path: self.show_notice(t('Jobs saved ({count}): {path}', count=len(plans), path=path)))
 
     def apply_preset(self, name):
-        from media_wrapper.domain.named_presets import apply_named_preset
-
-        preset = self.available_presets().get(name.removeprefix('named:'))
+        preset = self.available_presets().get(name)
         if not preset:
             return
         targets = self.draft.editable_outputs()
@@ -996,7 +939,6 @@ class MainWindow(QMainWindow):
             box = QCheckBox(' · '.join(part for part in parts if part))
             layout.addWidget(box)
             picks.append((track.index, box))
-        from PySide6.QtWidgets import QDialogButtonBox
         actions = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         actions.accepted.connect(dialog.accept)
         actions.rejected.connect(dialog.reject)
@@ -1004,10 +946,6 @@ class MainWindow(QMainWindow):
         return tuple(index for index, button in picks if button.isChecked()) if dialog.exec() else ()
 
     def exchange_profile(self, importing):
-        from media_wrapper.application.profile_service import (
-            export_profile,
-            import_profile,
-        )
         targets = self.draft.editable_outputs()
         operations = {target.operation for target in targets}
         if not targets or not self.binaries or len(operations) != 1 or MediaOperation.REMUX in operations:
@@ -1049,7 +987,6 @@ class MainWindow(QMainWindow):
                                     lambda path: self.show_notice(t('Saved: {path}', path=path)))
 
     def save_preset(self, plan=None):
-        from media_wrapper.domain.named_presets import capture_preset
         if not self.presets_writable:
             self.show_notice('Preset storage is unavailable. Its original file is preserved; repair it and restart.')
             return
@@ -1059,7 +996,7 @@ class MainWindow(QMainWindow):
         try:
             draft = self.draft
             if plan is not None:
-                draft = DraftState(multiple_outputs=True)
+                draft = DraftState()
                 output = draft.reuse_plan(plan)
                 draft.focus_output(output.id)
             preset = capture_preset(draft, name)
@@ -1076,21 +1013,15 @@ class MainWindow(QMainWindow):
             previous = by_name[preset.name]
             preset = replace(preset, category=previous.category, description=previous.description,
                              favorite=previous.favorite, default=previous.default)
-        if self.preset_repository:
-            self.controller.service('presets', lambda: self.preset_repository.save(preset, overwrite), self.presets_loaded, self.presets_failed)
-        else:
-            self.presets_loaded(self.named_presets | {preset.name: preset})
+        self.controller.service('presets', lambda: self.preset_repository.save(preset, overwrite), self.presets_loaded, self.presets_failed)
 
     def manage_presets(self):
-        from media_wrapper.ui.preset_dialog import PresetDialog
-
         dialog = PresetDialog(self)
         self.color(dialog)
         self._dialogs.append(dialog)
         dialog.show()
 
     def available_presets(self):
-        from media_wrapper.domain.named_presets import factory_presets
         return factory_presets() | self.named_presets
 
     def presets_loaded(self, presets):
@@ -1120,25 +1051,19 @@ class MainWindow(QMainWindow):
             self._toggle_inspector(self._narrow_inspector)
 
     def preferences(self):
-        page = 4 if self.shell.page in ('queue', 'results') else 5 if self.shell.page == 'settings' else {
-            MediaOperation.REMUX: 1, MediaOperation.CONVERT: 2, MediaOperation.COMPRESS: 3}[self.draft.operation]
-        extra = {}
-        if isinstance(self.preferences_loaded, WorkbenchPreferences):
-            extra = {'route': self.shell.page, 'operation': self.draft.operation.value,
-                     'output_folder': self.controller.defaults.get('folder', ''),
-                     'naming_template': self.controller.defaults.get('template', '{name}_{operation}'),
-                     'auto_number': self.settings_view.auto_number.isChecked(),
-                     'remember_window': self.settings_view.remember_window.isChecked(), 'gpu_device': self.settings_view.gpu_device.text(),
-                     'theme': self.theme_mode(), 'palette': self.theme_palette(), 'expert': self.shell.expert.isChecked(),
-                     'language': self.settings_view.language.current, 'motion': self.settings_view.motion.current,
-                     'gpu_tests': self.settings_view.test_gpu.isChecked(), 'goal': self.home_session.goal,
-                     'auto_update': self.updates.automatic,
-                     'goal_options': dict(self.home_session.options),
-                     'goal_used': getattr(self.preferences_loaded, 'goal_used', False) or bool(self.home_session.records)}
-        remember = self.settings_view.remember_window.isChecked()
-        return replace(self.preferences_loaded, log_level=self.settings_view.log_level.current,
-                       binary_mode=self.settings_view.binary_mode, binary_directory=self.settings_view.binary_directory,
-                       page=page, width=self.width() if remember else 1280, height=self.height() if remember else 800, **extra)
+        settings, defaults = self.settings_view, self.controller.defaults
+        remember = settings.remember_window.isChecked()
+        return WorkbenchPreferences(
+            log_level=settings.log_level.current, binary_mode=settings.binary_mode, binary_directory=settings.binary_directory,
+            container=self.preferences_loaded.container,
+            width=self.width() if remember else 1280, height=self.height() if remember else 800,
+            route=self.shell.page, operation=self.draft.operation.value, output_folder=defaults['folder'],
+            naming_template=defaults['template'], auto_number=settings.auto_number.isChecked(), remember_window=remember,
+            gpu_device=settings.gpu_device.text(), theme=settings.theme.current, palette=settings.palette_row.current,
+            expert=self.shell.expert.isChecked(), language=settings.language.current, motion=settings.motion.current,
+            gpu_tests=settings.test_gpu.isChecked(), auto_update=self.updates.automatic, goal=self.home_session.goal,
+            goal_used=self.preferences_loaded.goal_used or bool(self.home_session.records),
+            goal_options=dict(self.home_session.options))
 
     def ask_to_stop(self):
         if self._exit_question is not None:

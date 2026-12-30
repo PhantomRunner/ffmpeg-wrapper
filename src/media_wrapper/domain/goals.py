@@ -5,7 +5,7 @@ inspected media and a few answers it returns tracks and settings, or explains wh
 the goal cannot be reached. Codec knowledge stays in this module, not in widgets.
 """
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 
 from media_wrapper.domain.containers import CONTAINERS
@@ -121,7 +121,7 @@ def _audio_policy(container: Container):
     return choose
 
 
-def _store(media: MediaFile, video: MediaStream, options: dict[str, str], gpu_available: bool) -> GoalPlan:
+def _store(media: MediaFile, options: dict[str, str], gpu_available: bool) -> GoalPlan:
     device = options['store_device'] if gpu_available else 'none'
     return GoalPlan(
         MediaOperation.COMPRESS, Container.MATROSKA, _tracks(media, Container.MATROSKA, 'libx265', _audio_policy(Container.MATROSKA)),
@@ -248,14 +248,12 @@ def plan_goal(goal: str, media: MediaFile, options: dict[str, str], *, platform:
     if video is None:
         raise GoalError('no_video')
     if goal == 'store':
-        return _store(media, video, options, gpu_available)
+        return _store(media, options, gpu_available)
     if goal == 'edit':
         return _edit(media, video, options, platform, gpu_available)
     if goal == 'chat':
         return _chat(media, video, options, audio_ordinal)
-    if goal == 'mp4':
-        return _mp4(media, video, gpu_available)
-    raise ValueError('Unknown goal')
+    return _mp4(media, video, gpu_available)
 
 
 def is_already_compact(media: MediaFile) -> bool:
@@ -269,7 +267,6 @@ def is_already_compact(media: MediaFile) -> bool:
 
 def apply_goal(draft, source_id: str, plan: GoalPlan, folder: str):
     """Write the plan into the source's first output, where the expert editor also finds it."""
-    from dataclasses import replace
     output = draft.outputs_for(source_id)[0]
     options = output.defaults[plan.operation]
     settings = {'mode': 'default', 'width': None, 'height': None, 'fps': '', 'codec_profile': None, 'pixel_format': None,

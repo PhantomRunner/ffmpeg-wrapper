@@ -1,6 +1,7 @@
 from dataclasses import replace
 
 from PySide6.QtWidgets import QApplication
+from conftest import add_job
 from test_operation_task import retry, wait
 
 from media_wrapper.application.task_queue import TaskQueue
@@ -12,9 +13,9 @@ def test_queue_failure_isolation_and_retry(sample):
     binaries, plan = sample
     queue = TaskQueue()
     plan.output.path.write_bytes(b'existing')
-    failed = queue.add(plan, binaries)
+    failed = add_job(queue, plan, binaries)
     next_plan = replace(plan, output=replace(plan.output, path=plan.output.path.with_name('second.mkv')))
-    completed = queue.add(next_plan, binaries)
+    completed = add_job(queue, next_plan, binaries)
     seen = []
     queue.changed.connect(lambda: seen.append(tuple(r.status for r in queue.records)))
     queue.start()
@@ -34,9 +35,9 @@ def test_cancel_pending_and_active_then_continue(sample):
     app = QApplication.instance() or QApplication([])
     binaries, plan = sample
     queue = TaskQueue()
-    first = queue.add(plan, binaries)
-    pending = queue.add(plan, binaries)
-    third = queue.add(replace(plan, output=replace(plan.output, path=plan.output.path.with_name('third.mkv'))), binaries)
+    first = add_job(queue, plan, binaries)
+    pending = add_job(queue, plan, binaries)
+    third = add_job(queue, replace(plan, output=replace(plan.output, path=plan.output.path.with_name('third.mkv'))), binaries)
     queue.cancel(pending.id)
     queue.start()
     queue.cancel(first.id)
@@ -52,8 +53,8 @@ def test_crashed_job_preserves_partial_and_next_job_runs(sample, monkeypatch):
     app = QApplication.instance() or QApplication([])
     binaries, plan = sample
     queue = TaskQueue()
-    first = queue.add(plan, binaries)
-    second = queue.add(replace(plan, output=replace(plan.output, path=plan.output.path.with_name('after crash.mkv'))), binaries)
+    first = add_job(queue, plan, binaries)
+    second = add_job(queue, replace(plan, output=replace(plan.output, path=plan.output.path.with_name('after crash.mkv'))), binaries)
     original = OperationTask._prepare
     partial = plan.output.path.with_name('crash.partial.mkv')
     def prepare(task):

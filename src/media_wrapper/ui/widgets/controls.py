@@ -1,59 +1,24 @@
-"""Accessible, behavior-free workstation controls; no application services."""
+"""The button used on every page."""
 from typing import ClassVar
 
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QPushButton, QWidget
 
 from media_wrapper.i18n import t
 from media_wrapper.ui.theme import theme_colors
 from media_wrapper.ui.theme.icons import icon
-from media_wrapper.ui.theme.tokens import SPACING
-
-
-class PanelHeader(QWidget):
-    def __init__(self, title: str, description: str = '', parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setProperty('role', 'panelHeader')
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, SPACING)
-        layout.setSpacing(5)
-        self.title = QLabel(title)
-        self.title.setProperty('role', 'panelTitle')
-        self.title.setWordWrap(True)
-        self.description = QLabel(description)
-        self.description.setProperty('role', 'secondary')
-        self.description.setWordWrap(True)
-        self.description.setVisible(bool(description))
-        layout.addWidget(self.title)
-        layout.addWidget(self.description)
-        self.setAccessibleName(title)
 
 
 class ActionButton(QPushButton):
-    ICONS: ClassVar[tuple[tuple[tuple[str, ...], str], ...]] = (
-        (('cancel',), 'close'),
-        (('add to queue', 'queue selected'), 'queue'),
-        (('retry', 'scan', 'detect'), 'refresh'),
-        (('reset layout',), 'layout'),
-        (('add files',), 'plus'),
-        (('import', 'load queue'), 'upload'),
-        (('export', 'save'), 'download'),
-        (('browse', 'choose output', 'open output', 'select bundled'), 'folder'),
-        (('inspect',), 'search'),
-        (('clear',), 'trash'),
-        (('validate', 'apply'), 'check'),
-        (('run', 'start', 'play'), 'play'),
-    )
+    ICONS: ClassVar[dict[tuple[str, ...], str]] = {
+        ('cancel',): 'close', ('add to queue',): 'queue', ('retry',): 'reset', ('add files',): 'plus', ('import',): 'import',
+        ('export', 'save'): 'download', ('browse',): 'folder', ('inspect',): 'inspect', ('clear',): 'trash',
+        ('validate', 'apply'): 'check', ('start',): 'play',
+    }
 
     def __init__(self, text: str, parent: QWidget | None = None, *, primary: bool = False) -> None:
         super().__init__(text, parent)
-        self._icon_name = next((name for prefixes, name in self.ICONS
+        self._icon_name = next((name for prefixes, name in self.ICONS.items()
                                 if text.lower().startswith(prefixes)), '')
         self.setProperty('variant', 'primary' if primary else 'secondary')
         self.setAccessibleName(text.replace('…', ''))
@@ -81,18 +46,3 @@ class ActionButton(QPushButton):
                 or event.type() == QEvent.Type.DynamicPropertyChange and event.propertyName() == b'variant')):
             self._refresh_icon()
         return result
-
-
-class FieldRow(QWidget):
-    def __init__(self, title: str, field: QWidget, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(SPACING)
-        self.label = QLabel(title)
-        self.label.setProperty('role', 'fieldLabel')
-        self.label.setBuddy(field)
-        self.label.setWordWrap(True)
-        field.setAccessibleName(title.replace('&', ''))
-        layout.addWidget(self.label)
-        layout.addWidget(field, 1)

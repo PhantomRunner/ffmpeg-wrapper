@@ -7,6 +7,7 @@ from threading import Event
 import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
+from conftest import add_job
 from test_operation_task import retry as add_retry
 from test_operation_task import wait
 from test_overhaul_processing import run_task
@@ -466,7 +467,7 @@ def test_retry_revalidates_unchanged_staged_media_without_encoding(editing_sourc
 
     monkeypatch.setattr(MediaService, 'inspect', timeout_first_staged_probe)
     queue = window.controller.queue
-    first = queue.add(conversion_plan(media, request), binaries)
+    first = add_job(queue, conversion_plan(media, request), binaries)
     queue.start()
     wait(app, lambda: not queue.running)
     assert first.status == TaskStatus.FAILED

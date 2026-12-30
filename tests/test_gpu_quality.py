@@ -5,6 +5,8 @@ from pathlib import Path
 from threading import Event
 
 import pytest
+from conftest import build_command
+
 from test_workflow_presets import drafts_for, obs_clip  # noqa: F401 - shared fixture
 
 from media_wrapper.application.capability_service import scan_capabilities
@@ -28,10 +30,9 @@ from media_wrapper.domain.operations import (
     StreamSelection,
 )
 from media_wrapper.domain.remux import Container
-from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
 from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
 
-BUILD = BuildCapabilities(('test', 1, 1, 'v'), 'v', '', frozenset(GPU_ENCODERS), ())
+BUILD = BuildCapabilities('v', '', frozenset(GPU_ENCODERS))
 
 
 def report(*names):
@@ -59,7 +60,7 @@ def test_every_gpu_encoder_has_monotonic_quality_and_no_bare_default(encoder):
 def test_nvenc_quality_command_lifts_the_level_bitrate_ceiling(sample):
     _, plan = sample
     plan = video_plan(plan, 'hevc_nvenc', profile=EncodingProfile('hevc_nvenc', crf=24))
-    command = CommandBuilder().build(Path('ffmpeg'), plan, frozenset(GPU_ENCODERS))
+    command = build_command(Path('ffmpeg'), plan, frozenset(GPU_ENCODERS))
     pairs = dict(zip(command, command[1:], strict=False))
     assert (pairs['-rc:0'], pairs['-cq:0'], pairs['-b:0'], pairs['-maxrate:0']) == ('vbr', '26', '0', '100000000')
     assert '-crf:0' not in pairs
@@ -106,7 +107,7 @@ def test_one_dimension_is_a_limit_that_keeps_the_aspect_ratio(size, limit, expec
 ])
 def test_mp4_is_streamable_and_hevc_opens_in_apple_players(sample, container, encoder, tagged, faststart):
     _, plan = sample
-    command = CommandBuilder().build(Path('ffmpeg'), video_plan(plan, encoder, container), frozenset({encoder}))
+    command = build_command(Path('ffmpeg'), video_plan(plan, encoder, container), frozenset({encoder}))
     assert ('hvc1' in command) is tagged and ('+faststart' in command) is faststart
 
 

@@ -12,6 +12,7 @@ from time import monotonic
 
 from PySide6.QtCore import QObject, Signal
 
+from media_wrapper.domain.capabilities import GPU_ENCODERS
 from media_wrapper.domain.failures import failure_reason
 from media_wrapper.domain.goals import (
     GoalError,
@@ -82,7 +83,6 @@ class HomeSession(QObject):
 
     @property
     def gpu_available(self) -> bool:
-        from media_wrapper.domain.capabilities import GPU_ENCODERS
         report = self.controller.capabilities
         return bool(report) and any(GPU_ENCODERS.get(name) == 'hevc' for name in report.working())
 
@@ -100,13 +100,13 @@ class HomeSession(QObject):
     def audio_choices(self) -> int:
         return max((len(audio_tracks(item.media)) for item in self.files if item.inspected), default=0)
 
-    def _key(self, item):
+    def _key(self):
         relevant = tuple(value for name, value in sorted(self.options.items()) if name.startswith(self.goal + '_'))
         return self.goal, relevant, self.folder, self.audio_ordinal if self.goal == 'chat' else 0
 
     def plan(self, item) -> GoalPlan | GoalError:
         gpu = self.gpu_available and item.id not in self._cpu_only
-        key = self._key(item), id(item.media), gpu
+        key = self._key(), id(item.media), gpu
         cached = self._plans.get(item.id)
         if cached is None or cached[0] != key:
             try:
@@ -129,7 +129,7 @@ class HomeSession(QObject):
         if isinstance(plan, GoalError):
             return FileState('blocked', error=plan)
         key, record = self._finished.get(item.id, (None, None))
-        if key == self._key(item):
+        if key == self._key():
             kind = {TaskStatus.COMPLETED: 'done', TaskStatus.CANCELLED: 'cancelled'}.get(record.status, 'failed')
             return FileState(kind, plan, record=record)
         if item.id in self._problems:
@@ -234,7 +234,7 @@ class HomeSession(QObject):
         self._attempts += 1
         self._problems.clear()
         outputs = {apply_goal(self.controller.draft, item.id, plan, self.folder).id: item for item, plan in entries}
-        self._keys = {output_id: (item.id, self._key(item)) for output_id, item in outputs.items()}
+        self._keys = {output_id: (item.id, self._key()) for output_id, item in outputs.items()}
         self.controller.prepare('goal', frozenset(outputs))
 
     def _prepared(self, result, action):

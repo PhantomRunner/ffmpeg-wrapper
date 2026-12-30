@@ -1,35 +1,18 @@
 from threading import Event
 
-from media_wrapper.infrastructure.ffmpeg.capabilities import (
-    discover_build,
-    parse_hwaccels,
-)
+from conftest import add_job, build_command
+
+from media_wrapper.infrastructure.ffmpeg.capabilities import discover_build
 
 
-def test_build_cache_and_binary_identity(tmp_path, monkeypatch):
-    executable = tmp_path/'ffmpeg'
-    executable.write_bytes(b'build1')
-    calls = []
-    def read(binary, args, event):
-        calls.append(tuple(args))
-        if args == ['-encoders']:
-            return ' V....D libx264 H264\n V....D h264_nvenc NVIDIA'
-        if args == ['-hwaccels']:
-            return 'Hardware acceleration methods:\ncuda\nvaapi\n'
-        return 'build details'
-    monkeypatch.setattr('media_wrapper.infrastructure.ffmpeg.capabilities.read_binary', read)
-    first = discover_build(executable, Event())
-    calls.clear()
-    assert discover_build(executable, Event()) is first
-    assert calls == [('-version',)]
-    assert first.hwaccels == ('cuda', 'vaapi')
-    executable.write_bytes(b'build two changed')
-    assert discover_build(executable, Event()).identity != first.identity
-    assert discover_build(executable, Event(), refresh=True) is not first
-
-
-def test_hwaccel_parser():
-    assert parse_hwaccels('Hardware acceleration methods:\ncuda\nvaapi\n\n') == ('cuda', 'vaapi')
+def test_build_lists_its_version_configuration_and_encoders(monkeypatch):
+    from pathlib import Path
+    answers = {'-version': 'ffmpeg version 8', '-buildconf': '--enable-gpl',
+               '-encoders': ' V....D libx264 H264\n V....D h264_nvenc NVIDIA'}
+    monkeypatch.setattr('media_wrapper.infrastructure.ffmpeg.capabilities.read_binary', lambda _ffmpeg, option, _event: answers[option])
+    build = discover_build(Path('ffmpeg'), Event())
+    assert (build.version, build.configuration) == ('ffmpeg version 8', '--enable-gpl')
+    assert build.encoders == {'libx264', 'h264_nvenc'}
 
 
 def test_listed_is_never_runtime_proof(monkeypatch):
@@ -37,9 +20,9 @@ def test_listed_is_never_runtime_proof(monkeypatch):
 
     from media_wrapper.application.capability_service import scan_capabilities
     from media_wrapper.domain.capabilities import BuildCapabilities, EncoderStatus
-    build = BuildCapabilities(('test', 1, 1, 'version'), 'version', '', frozenset({'h264_nvenc'}), ('cuda',))
+    build = BuildCapabilities('version', '', frozenset({'h264_nvenc'}))
     monkeypatch.setattr('media_wrapper.application.capability_service.discover_build', lambda *a, **k: build)
-    report = scan_capabilities(Path('ffmpeg'), Event())
+    report = scan_capabilities(Path('ffmpeg'), Event(), test_gpu=False)
     assert not report.working()
     assert report.gpu[0].status == EncoderStatus.LISTED
     assert any(c.status == EncoderStatus.UNAVAILABLE for c in report.gpu)
@@ -104,7 +87,7 @@ def test_cpu_gpu_auto_selection_requires_runtime_evidence(sample):
     plan = replace(plan, operation=MediaOperation.CONVERT,
                    media=replace(plan.media, streams=(MediaStream(0, 'video', 'h264'),)),
                    streams=(StreamSelection(0, EncodingProfile('libx264', bitrate=1000000)),))
-    build = BuildCapabilities(('test', 1, 1, 'v'), 'v', '', frozenset({'libx264', 'h264_nvenc'}), ())
+    build = BuildCapabilities('v', '', frozenset({'libx264', 'h264_nvenc'}))
     report = CapabilityReport(build, (EncoderCapability('h264_nvenc', True, EncoderStatus.LISTED),))
     assert select_hardware(plan, report, 'Auto').streams[0].profile.encoder == 'libx264'
     with pytest.raises(ValueError, match='runtime-tested'):
@@ -128,12 +111,11 @@ def test_vaapi_command_has_explicit_device_and_upload(sample):
         MediaOperation,
         StreamSelection,
     )
-    from media_wrapper.infrastructure.ffmpeg.command_builder import CommandBuilder
     binaries, plan = sample
     plan = replace(plan, operation=MediaOperation.CONVERT, hardware_device='/dev/dri/renderD129',
                    media=replace(plan.media, streams=(MediaStream(0, 'video', 'h264'),)),
                    streams=(StreamSelection(0, EncodingProfile('h264_vaapi', bitrate=1000000, width=64, height=48)),))
-    command = CommandBuilder().build(binaries.ffmpeg, plan, frozenset({'h264_vaapi'}))
+    command = build_command(binaries.ffmpeg, plan, frozenset({'h264_vaapi'}))
     assert command[command.index('-vaapi_device')+1] == '/dev/dri/renderD129'
     assert 'scale=64:48,format=nv12,hwupload' in command
 
@@ -165,7 +147,7 @@ def test_failed_gpu_job_requires_explicit_cpu_retry(video_sample, monkeypatch):
     monkeypatch.setattr('media_wrapper.application.operation_task.test_gpu_encoder',
                         lambda *a: EncoderCapability('h264_nvenc', True, EncoderStatus.UNAVAILABLE, 'driver initialization failed'))
     queue = TaskQueue()
-    failed = queue.add(plan, binaries)
+    failed = add_job(queue, plan, binaries)
     queue.start()
     wait(app, lambda: not queue.running)
     assert failed.status == TaskStatus.FAILED and not base.output.path.exists()
@@ -198,7 +180,7 @@ def test_multiple_gpu_preference_and_unknown_state(sample):
     plan = replace(plan, operation=MediaOperation.CONVERT,
                    media=replace(plan.media, streams=(MediaStream(0, 'video', 'h264'),)),
                    streams=(StreamSelection(0, EncodingProfile('libx264')),))
-    build = BuildCapabilities(('x', 1, 1, 'v'), 'v', '', frozenset(), ())
+    build = BuildCapabilities('v', '', frozenset())
     report = CapabilityReport(build, (EncoderCapability('h264_nvenc', True, EncoderStatus.WORKING),
                                      EncoderCapability('h264_qsv', True, EncoderStatus.WORKING),
                                      EncoderCapability('h264_vaapi', True, EncoderStatus.UNKNOWN)))
@@ -240,7 +222,7 @@ def test_cpu_retry_retains_existing_partial(video_sample):
     plan = replace(plan, operation=MediaOperation.CONVERT,
                    streams=(StreamSelection(0, EncodingProfile('h264_nvenc', bitrate=1000000)),))
     queue = TaskQueue()
-    failed = queue.add(plan, binaries)
+    failed = add_job(queue, plan, binaries)
     failed.transition(TaskStatus.PREPARING)
     failed.transition(TaskStatus.RUNNING)
     failed.transition(TaskStatus.FAILED)

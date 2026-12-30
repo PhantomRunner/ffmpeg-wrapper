@@ -3,6 +3,8 @@ import time
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from conftest import add_job
+
 from media_wrapper.application.conversion_service import conversion_plan
 from media_wrapper.application.operation_task import OperationTask
 from media_wrapper.application.task_queue import TaskQueue
@@ -45,7 +47,7 @@ def test_two_pass_records_actual_commands_and_elapsed(video_sample, tmp_path):
                                 tuple((s.index, 'libx264' if s.kind == 'video' else 'aac') for s in base.media.streams),
                                 mode='target', target_size_bytes=1048576, preset='ultrafast')
     queue = TaskQueue()
-    record = queue.add(conversion_plan(base.media, request), binaries)
+    record = add_job(queue, conversion_plan(base.media, request), binaries)
     queue.start()
     deadline = time.monotonic() + 20
     while queue.running and time.monotonic() < deadline:

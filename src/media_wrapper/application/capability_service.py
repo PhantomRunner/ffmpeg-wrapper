@@ -9,6 +9,7 @@ from media_wrapper.domain.capabilities import (
     EncoderCapability,
     EncoderStatus,
 )
+from media_wrapper.domain.inspection import OperationCancelled
 from media_wrapper.infrastructure.ffmpeg.capabilities import discover_build
 from media_wrapper.infrastructure.ffmpeg.gpu_probe import test_gpu_encoder
 
@@ -31,9 +32,11 @@ def _test_encoder(ffmpeg: Path, capability: EncoderCapability, event: Event, dev
     return result
 
 
-def scan_capabilities(ffmpeg: Path, event: Event, *, refresh: bool = False, test_gpu: bool = False,
-                      device: str | None = None) -> CapabilityReport:
-    build = discover_build(ffmpeg, event, refresh=refresh)
+def scan_capabilities(ffmpeg: Path, event: Event, *, test_gpu: bool, device: str | None = None) -> CapabilityReport:
+    try:
+        build = discover_build(ffmpeg, event)
+    except OperationCancelled as error:
+        raise OperationCancelled('Capability scan cancelled.') from error
     gpu = tuple(EncoderCapability(name, name in build.encoders,
                                  EncoderStatus.LISTED if name in build.encoders else EncoderStatus.UNAVAILABLE,
                                  'Not runtime tested' if name in build.encoders else 'Not listed by this FFmpeg build')

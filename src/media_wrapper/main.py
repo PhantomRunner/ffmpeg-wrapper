@@ -7,12 +7,10 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from media_wrapper.application.settings_service import SettingsService
-from media_wrapper.domain.workbench_preferences import WorkbenchPreferences
 from media_wrapper.i18n import language, resolve_language, set_language, t
 from media_wrapper.infrastructure import updates
 from media_wrapper.infrastructure.app_paths import resolve_app_paths
 from media_wrapper.infrastructure.diagnostics import configure_logging
-from media_wrapper.infrastructure.history_repository import HistoryRepository
 from media_wrapper.infrastructure.installation_guard import InstallationGuard
 from media_wrapper.infrastructure.preset_repository import PresetRepository
 from media_wrapper.infrastructure.settings_repository import SettingsRepository
@@ -48,7 +46,7 @@ def main() -> int:
     guard = None
     try:
         guard = InstallationGuard()
-        settings = SettingsService(SettingsRepository(paths.settings_file), WorkbenchPreferences) if paths else None
+        settings = SettingsService(SettingsRepository(paths.settings_file)) if paths else None
         # Every text is created in the chosen language, so it must be known before the window.
         set_language(resolve_language(settings.load().language if settings else 'system'))
         translator = QTranslator(app)  # Qt's own dialogs and standard buttons
@@ -59,7 +57,7 @@ def main() -> int:
                             installation=updates.current_installation() if paths and not smoke_test else None,
                             updates_dir=paths.data_dir / 'updates' if paths else None,
                             layout_settings=QSettings('MediaWrapper', 'Workspace'),
-                            history_repository=HistoryRepository(paths.data_dir / 'history.json') if paths else None,
+                            legacy_history=paths.data_dir / 'history.json' if paths else None,
                             preset_repository=PresetRepository(paths.config_dir / 'presets.json') if paths else None,
                             queue_storage=(paths.data_dir / 'queue.sqlite3', paths.data_dir / 'logs' / 'attempts') if paths else None)
         app.aboutToQuit.connect(window.controller.queue.close_store)
@@ -73,7 +71,7 @@ def main() -> int:
             QTimer.singleShot(0, lambda: window.open_from_desktop(opened))
         if smoke_test:
             def finish_smoke() -> None:
-                if window.model.state.busy:
+                if window.controller.busy:
                     QTimer.singleShot(25, finish_smoke)
                     return
                 app.exit(0 if window.binaries is not None else 2)

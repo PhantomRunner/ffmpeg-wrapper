@@ -19,7 +19,7 @@ def test_inspector_fits_narrow_panel(app, tmp_path, operation_name, width):
     from media_wrapper.ui.theme import apply_theme
     from media_wrapper.ui.widgets.controls import ActionButton
 
-    draft = DraftState(multiple_outputs=True)
+    draft = DraftState()
     source_path = tmp_path / ('Long-recording-name-' * 9 + '.mkv')
     draft.add((source_path,))
     media = MediaFile(source_path, streams=(MediaStream(0, 'video', 'h264'), MediaStream(1, 'audio', 'aac')))
@@ -35,7 +35,7 @@ def test_inspector_fits_narrow_panel(app, tmp_path, operation_name, width):
             view.tabs.setCurrentIndex(tab)
             for mode in ('quality', 'bitrate', 'target'):
                 draft.patch('mode', mode)
-                view.render(draft, named_presets={})
+                view.render(draft, None, {})
                 view.output_preview.set_content(str(source_path.with_suffix('.mp4')), single_line=True)
                 for _ in range(3):
                     app.processEvents()

@@ -102,8 +102,8 @@ def test_cli_verifies_the_exact_generated_appimage(tmp_path, monkeypatch):
     tool = tmp_path / 'tools/appimagetool'
     tool.parent.mkdir()
     tool.write_bytes(b'pinned tool')
-    pins = {'tool': {'name': tool.name, 'sha256': module.digest(tool), 'url': 'https://example.invalid/tool'},
-            'runtime': {'name': tool.name, 'sha256': module.digest(tool), 'url': 'https://example.invalid/tool'}}
+    pins = {'tool': {'name': tool.name, 'sha256': module.sha256(tool), 'url': 'https://example.invalid/tool'},
+            'runtime': {'name': tool.name, 'sha256': module.sha256(tool), 'url': 'https://example.invalid/tool'}}
     (root / 'packaging/appimage-tools.json').write_text(json.dumps(pins))
     monkeypatch.setattr(module, 'ROOT', root)
     monkeypatch.setattr(module.platform, 'system', lambda: 'Linux')
@@ -130,7 +130,7 @@ def test_cli_verifies_the_exact_generated_appimage(tmp_path, monkeypatch):
     module.main()
     output = root / 'dist/MediaWrapper-1.2.3-Linux-x86_64-abcdef012345-dirty.AppImage'
     assert output.read_bytes() == b'AppImage'
-    assert output.with_name(output.name + '.sha256').read_text() == f'{module.digest(output)}  {output.name}\n'
+    assert output.with_name(output.name + '.sha256').read_text() == f'{module.sha256(output)}  {output.name}\n'
     assert calls[-1] == [module.sys.executable, str(root / 'scripts/verify_distribution.py'),
                          str(bundle), '--appimage', str(output)]
     assert not list((root / 'dist/.build').iterdir())

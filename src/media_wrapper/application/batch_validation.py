@@ -6,6 +6,7 @@ from threading import Event
 
 from media_wrapper.application.media_service import MediaService
 from media_wrapper.application.operation_service import prepare_operation
+from media_wrapper.application.operation_validation import Fingerprint, fingerprint
 from media_wrapper.domain.inspection import OperationCancelled
 from media_wrapper.domain.media import MediaFile
 from media_wrapper.domain.operations import (
@@ -16,13 +17,6 @@ from media_wrapper.domain.operations import (
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import Binaries
 from media_wrapper.infrastructure.ffmpeg.encoders import list_encoders
 from media_wrapper.infrastructure.ffmpeg.muxers import check_muxer, list_muxers
-
-Fingerprint = tuple[int, int]
-
-
-def fingerprint(path: Path) -> Fingerprint:
-    info = path.stat()
-    return info.st_size, info.st_mtime_ns
 
 
 class BatchValidation:

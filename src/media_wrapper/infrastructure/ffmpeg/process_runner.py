@@ -9,7 +9,6 @@ from media_wrapper.infrastructure.process_lifetime import owned_process
 
 class ProcessRunner(QObject):
     finished = Signal(bool, str)
-    stdout = Signal(bytes)
     diagnostics = Signal(str)
     progress = Signal(object)
 
@@ -29,18 +28,10 @@ class ProcessRunner(QObject):
         self._stdout_decoder = getincrementaldecoder('utf-8')('replace')
         self._stderr_decoder = getincrementaldecoder('utf-8')('replace')
         self._done = False
-        self._used = False
         self.cancelled = False
-        self.parser = ProgressParser()
 
-    def start(self, arguments: list[str], duration: float | None = None) -> None:
-        if self._used:
-            raise RuntimeError('ProcessRunner is single-use')
-        self._used = True
+    def start(self, arguments: list[str], duration: float | None) -> None:
         self.parser = ProgressParser(duration)
-        if not arguments or not arguments[0]:
-            self._emit(False, 'No executable was supplied')
-            return
         try:
             command, variables = owned_process(arguments)
         except OSError as error:
@@ -54,7 +45,7 @@ class ProcessRunner(QObject):
         self.process.start(command[0], command[1:])
 
     def cancel(self) -> None:
-        if self._done or not self._used:
+        if self._done:
             return
         self.cancelled = True
         if self.process.state() == QProcess.ProcessState.Running:
@@ -68,7 +59,6 @@ class ProcessRunner(QObject):
 
     def _read_stdout(self) -> None:
         data = bytes(self.process.readAllStandardOutput())
-        self.stdout.emit(data)
         for progress in self.parser.feed(data):
             self.progress.emit(progress)
         self._append(self._stdout_decoder.decode(data))

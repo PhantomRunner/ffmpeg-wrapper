@@ -1,12 +1,12 @@
-"""Filesystem validation and application-facing plan policy exports."""
+"""Filesystem validation and the identity of files."""
 import os
 import shutil
 from pathlib import Path
 
-from media_wrapper.domain.operation_policy import fail, validate_plan
+from media_wrapper.domain.operation_policy import fail
 from media_wrapper.domain.operations import OperationPlan, ValidationCode
 
-__all__ = ['path_key', 'validate_output_name', 'validate_paths', 'validate_plan']
+Fingerprint = tuple[int, int]
 
 _RESERVED_NAMES = {'CON', 'PRN', 'AUX', 'NUL', *(f'COM{i}' for i in range(1, 10)), *(f'LPT{i}' for i in range(1, 10))}
 
@@ -72,6 +72,11 @@ def _estimate_bytes(plan: OperationPlan) -> int | None:
 def path_identity(path: Path) -> tuple[int, int]:
     stat = path.stat()
     return stat.st_dev, stat.st_ino
+
+
+def fingerprint(path: Path) -> Fingerprint:
+    stat = path.stat()
+    return stat.st_size, stat.st_mtime_ns
 
 
 def source_identity(path: Path) -> tuple[int, int, int, int]:

@@ -5,11 +5,9 @@ from enum import Enum
 
 @dataclass(frozen=True)
 class BuildCapabilities:
-    identity: tuple[str, int, int, str]
     version: str
     configuration: str
     encoders: frozenset[str]
-    hwaccels: tuple[str, ...]
 
 
 # Order is preference: a dedicated NVIDIA card before integrated graphics.
@@ -21,6 +19,7 @@ GPU_ENCODERS = {
 }
 # The software encoder that stands for a codec in drafts and CPU retries.
 CPU_ENCODERS = {'h264': 'libx264', 'hevc': 'libx265', 'av1': 'libsvtav1'}
+
 
 class EncoderStatus(str, Enum):
     UNKNOWN = 'Unknown'

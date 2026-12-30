@@ -15,7 +15,7 @@ from media_wrapper.domain.queue_document import parse_definition, plan_payload
 
 def test_multiple_outputs_have_independent_scope_inclusion_and_snapshots(sample):
     binaries, plan = sample
-    draft = DraftState(multiple_outputs=True)
+    draft = DraftState()
     source, = draft.add((plan.media.path,))
     draft.inspected(InspectionRecord(source.path, InspectionStatus.COMPLETED, plan.media))
     primary, = draft.outputs_for(source.id)
@@ -63,10 +63,10 @@ def test_directory_preserves_explicit_recursion_choice(tmp_path):
 
 def test_typed_size_limit_replaces_legacy_cap_and_prepares_real_plan(video_sample):
     binaries, plan = video_sample
-    draft = DraftState(multiple_outputs=True)
+    draft = DraftState()
     item, = draft.add((plan.media.path,))
     draft.inspected(InspectionRecord(item.path, InspectionStatus.COMPLETED, plan.media))
-    draft.set_operation(MediaOperation.COMPRESS)
+    draft.operation = MediaOperation.COMPRESS
     draft.patch('mode', 'target')
     assert draft.value('target_size_bytes') == 104857600
     draft.patch('target_size', ('0.2', 'MB'))
@@ -77,7 +77,7 @@ def test_typed_size_limit_replaces_legacy_cap_and_prepares_real_plan(video_sampl
 
 def test_prepared_destination_cannot_be_replaced_before_execution(sample, tmp_path):
     binaries, plan = sample
-    draft = DraftState(multiple_outputs=True)
+    draft = DraftState()
     source, = draft.add((plan.media.path,))
     draft.inspected(InspectionRecord(source.path, InspectionStatus.COMPLETED, plan.media))
     destination = tmp_path / 'drive'
@@ -98,7 +98,7 @@ def test_hardware_result_reuse_preserves_policy_and_can_be_saved_as_a_preset(vid
     hardware_plan = replace(plan, operation=MediaOperation.CONVERT, cpu_fallback=True,
                             streams=(StreamSelection(0, EncodingProfile('h264_nvenc', bitrate=900000)),
                                      StreamSelection(1)))
-    draft = DraftState(multiple_outputs=True)
+    draft = DraftState()
     output = draft.reuse_plan(hardware_plan)
     request = output.options[output.operation].request
     assert request.hardware_mode == 'Prefer GPU' and request.gpu_encoder == 'h264_nvenc'

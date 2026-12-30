@@ -31,7 +31,7 @@ class SmokeWindow(OriginalWindow):
         QTimer.singleShot(10, self.finish_smoke)
 
     def finish_smoke(self):
-        if self.thread is not None:
+        if self.controller.busy:
             QTimer.singleShot(10, self.finish_smoke)
             return
         expected = 'Diagnostic log:' if file_logging else 'File logging unavailable:'

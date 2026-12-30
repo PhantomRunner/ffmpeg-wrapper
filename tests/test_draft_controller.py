@@ -34,7 +34,7 @@ def test_async_import_probe_and_edit_while_queue_runs(sample, tmp_path):
     controller.patch('template', '{name}_changed')
     assert not controller.busy
     ready = next(i for i in controller.draft.items.values() if i.inspected)
-    assert ready.options[controller.draft.operation].template == '{name}_changed'
+    assert controller.draft.outputs_for(ready.id)[0].options[controller.draft.operation].template == '{name}_changed'
     controller.queue.running = False
     controller.deleteLater()
     app.processEvents()

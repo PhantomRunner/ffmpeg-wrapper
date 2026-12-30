@@ -21,10 +21,10 @@ from PySide6.QtWidgets import (
 from media_wrapper.domain.capabilities import EncoderStatus
 from media_wrapper.domain.operations import MediaOperation
 from media_wrapper.domain.output_naming import draft_output_name
-from media_wrapper.domain.workbench_preferences import DEFAULT_PALETTE
 from media_wrapper.i18n import language, resolve_language, t
 from media_wrapper.infrastructure.ffmpeg.binary_resolver import sidecar_directory
 from media_wrapper.ui.home_page import ElidedLabel
+from media_wrapper.ui.theme import set_style_property
 from media_wrapper.ui.theme.tokens import SPACING
 from media_wrapper.ui.widgets.choice_row import ChoiceRow
 from media_wrapper.ui.widgets.motion import set_motion
@@ -53,13 +53,6 @@ def _button(text, mark=''):
     if mark:
         button.set_icon(mark)
     return button
-
-
-def _set_property(widget, name, value):
-    if widget.property(name) != value:
-        widget.setProperty(name, value)
-        widget.style().unpolish(widget)
-        widget.style().polish(widget)
 
 
 def _row(*widgets, stretch=None):
@@ -181,17 +174,17 @@ class SettingsView(QWidget):
         system = ('system', t('System'), '')
         self.theme = ChoiceRow(t('Theme'), (system, ('light', t('Light'), ''), ('dark', t('Dark'), ''),
                                             ('black', t('Black'), t('Black surfaces save power on an OLED screen.'))),
-                               getattr(preferences, 'theme', 'system'))
-        self.palette_row = PaletteRow(getattr(preferences, 'palette', DEFAULT_PALETTE))
+                               preferences.theme)
+        self.palette_row = PaletteRow(preferences.palette)
         self.language = ChoiceRow(t('Language'), (system, ('en', 'English', ''), ('ru', 'Русский', '')),
-                                  getattr(preferences, 'language', 'system'))
+                                  preferences.language)
         note = _label('Restart MediaWrapper to change the language. / Перезапустите MediaWrapper, чтобы сменить язык.', 'fieldHelp')
         self.language_note = Reveal(_dependent(note), opener=self.language.buttons[self.language.current])
         self.motion = ChoiceRow(t('Animation'), (
             ('system', t('System'), t('Follows the animation setting of the system.')),
             ('full', t('On'), t('Short transitions show what has changed.')),
-            ('reduced', t('Off'), t('Every change is shown at once, without movement.'))), getattr(preferences, 'motion', 'system'))
-        self.remember_window = SwitchRow(t('Remember window size and position'), getattr(preferences, 'remember_window', True),
+            ('reduced', t('Off'), t('Every change is shown at once, without movement.'))), preferences.motion)
+        self.remember_window = SwitchRow(t('Remember window size and position'), preferences.remember_window,
                                          t('The window opens where it was closed.'), off=t('The window opens in its standard size.'))
         self.theme.changed.connect(self._summarize)
         self.palette_row.changed.connect(self._summarize)
@@ -208,15 +201,15 @@ class SettingsView(QWidget):
 
     def _files(self, preferences):
         page = Section(t('Output files'), t('Defaults apply to newly imported files. Existing drafts and queued jobs keep their settings.'))
-        self.output_folder = QLineEdit(getattr(preferences, 'output_folder', ''))
+        self.output_folder = QLineEdit(preferences.output_folder)
         self.output_folder.setPlaceholderText(t('Empty = each source folder'))
         self.output_folder.setAccessibleName(t('Default output folder'))
         self.browse_output = _button(t('Browse…'), 'folder')
         self.browse_output.setAccessibleName(t('Choose default output folder'))
-        self.template = QLineEdit(getattr(preferences, 'naming_template', '{name}_{operation}'))
+        self.template = QLineEdit(preferences.naming_template)
         self.template.setAccessibleName(t('Default naming template'))
         self.example = _label('', 'fieldHelp')
-        self.auto_number = SwitchRow(t('Auto-number conflicting output names by default'), getattr(preferences, 'auto_number', False),
+        self.auto_number = SwitchRow(t('Auto-number conflicting output names by default'), preferences.auto_number,
                                      t('A number is added when the name is taken.'), off=t('A taken name is reported before the start.'))
         self.output_folder.textChanged.connect(self._summarize)
         self.output_folder.editingFinished.connect(self.defaults_changed)
@@ -245,7 +238,7 @@ class SettingsView(QWidget):
             self.example.setText(t('For example: {name}', name=draft_output_name(
                 self.template.text(), source, MediaOperation.CONVERT, 1, '.mkv')))
         for widget in (self.example, self.template):
-            _set_property(widget, 'validation', 'error' if problem else '')
+            set_style_property(widget, 'validation', 'error' if problem else '')
 
     # FFmpeg
 
@@ -255,7 +248,7 @@ class SettingsView(QWidget):
         self.status = _label(t('FFmpeg not detected'), 'statusTitle')
         self.location = ElidedLabel()
         self.location.setProperty('role', 'fieldHelp')
-        self.detect_button = _button(t('Check again'), 'refresh')
+        self.detect_button = _button(t('Check again'), 'reset')
         self.detect_button.setAccessibleName(t('Detect FFmpeg'))
         found = QVBoxLayout()
         found.setSpacing(2)
@@ -348,7 +341,7 @@ class SettingsView(QWidget):
             self.status.setText(t('Detecting FFmpeg and FFprobe…') if detecting else t('FFmpeg not detected') if waiting else t(status))
             self.location.set_full('')
         self.location.setVisible(bool(binaries))
-        _set_property(self.status, 'tone', '' if binaries or detecting else 'problem')
+        set_style_property(self.status, 'tone', '' if binaries or detecting else 'problem')
         self.detect_button.setEnabled(not detecting)
         self._shown_binaries, self._detecting = binaries, detecting
         self._summarize()
@@ -359,7 +352,7 @@ class SettingsView(QWidget):
         page = Section(t('Graphics card'), t('Can encode video several times faster than the processor.'))
         self.gpu_state = _label('', 'statusTitle')
         self.gpu_note = _label('', 'fieldHelp')
-        self.scan_button = _button(t('Check again'), 'refresh')
+        self.scan_button = _button(t('Check again'), 'reset')
         self.scan_button.setAccessibleName(t('Scan build / refresh capabilities'))
         self.cancel_scan = _button(t('Cancel'), 'close')
         self.cancel_scan.setAccessibleName(t('Cancel capability scan'))
@@ -373,10 +366,10 @@ class SettingsView(QWidget):
         state.addLayout(found, 1)
         for button in (self.scan_button, self.cancel_scan):
             state.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.test_gpu = SwitchRow(t('Test the graphics card'), getattr(preferences, 'gpu_tests', True),
+        self.test_gpu = SwitchRow(t('Test the graphics card'), preferences.gpu_tests,
                                   t('A few short trial encodes after FFmpeg is found.'),
                                   off=t('Without a test the graphics card is not offered.'))
-        device = getattr(preferences, 'gpu_device', '')
+        device = preferences.gpu_device
         self.gpu_device = QLineEdit(device)
         self.gpu_device.setPlaceholderText(t('Optional VAAPI render device, e.g. /dev/dri/renderD128'))
         self.gpu_device.setAccessibleName(t('VAAPI device'))

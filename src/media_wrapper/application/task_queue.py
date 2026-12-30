@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from media_wrapper.application.operation_task import OperationTask
+from media_wrapper.application.operation_validation import fingerprint
 from media_wrapper.domain.operations import OperationPlan
 from media_wrapper.domain.tasks import (
     TERMINAL,
@@ -36,10 +37,6 @@ class TaskQueue(QObject):
         self._storage_requested = False
         self._active_state = None
 
-    @property
-    def persistent(self) -> bool:
-        return self._store is not None
-
     def enable_persistence(self, path: Path, log_dir: Path) -> None:
         if self._storage_requested or self.records or self.active is not None:
             raise RuntimeError('Queue storage must be configured before adding jobs.')
@@ -67,9 +64,11 @@ class TaskQueue(QObject):
         """Restarted jobs use the currently validated FFmpeg installation."""
         self._recovery_binaries = binaries
 
+    @property
+    def awaits_legacy_history(self) -> bool:
+        return self._store is not None and not self._store.option('history_imported')
+
     def import_legacy_history(self, records: tuple[TaskRecord, ...]) -> None:
-        if self._store is None:
-            return
         try:
             self.records.extend(self._store.migrate(records))
         except (OSError, sqlite3.Error, ValueError) as error:
@@ -93,12 +92,6 @@ class TaskQueue(QObject):
             return False
         return True
 
-    def add(self, plan: OperationPlan, binaries: Binaries) -> TaskRecord:
-        records = self.add_many((plan,), binaries)
-        if not records:
-            raise OSError(self.persistence_error or 'The queue is closed.')
-        return records[0]
-
     def add_many(self, plans: tuple[OperationPlan, ...], binaries: Binaries, *, fingerprints=None,
                  recoveries: dict[Path, StagedOutput] | None = None) -> tuple[TaskRecord, ...]:
         """Insert an immutable batch in one transaction, then notify the views."""
@@ -113,12 +106,10 @@ class TaskQueue(QObject):
                 record.log_path = self._store.log_path(record.id)
                 if record.source_fingerprint is None:
                     try:
-                        info = record.plan.media.path.stat()
+                        record.source_fingerprint = fingerprint(record.plan.media.path)
                     except OSError:
                         # Reappearing input must be explicitly inspected again.
                         record.source_fingerprint = (0, -1)
-                    else:
-                        record.source_fingerprint = info.st_size, info.st_mtime_ns
         if self._store and not self._write(self._store.add, records):
             self.changed.emit()
             return ()
@@ -256,16 +247,10 @@ class TaskQueue(QObject):
         selected = set(ids)
         return self._remove(tuple(r.id for r in self.records if r.status == TaskStatus.PENDING and r.id in selected))
 
-    def finished_history_ids(self) -> tuple[str, ...]:
-        active_id = self.active.record.id if self.active is not None else None
-        return tuple(r.id for r in self.records if r.status in TERMINAL and r.id != active_id)
-
-    def clear_history(self, ids: tuple[str, ...] | None = None) -> tuple[str, ...]:
-        eligible = self.finished_history_ids()
-        if ids is None:
-            return self._remove(eligible)
+    def clear_history(self, ids: tuple[str, ...]) -> tuple[str, ...]:
         selected = set(ids)
-        return self._remove(tuple(task_id for task_id in eligible if task_id in selected))
+        active = self.active.record if self.active is not None else None
+        return self._remove(tuple(r.id for r in self.records if r.status in TERMINAL and r is not active and r.id in selected))
 
     def _remove(self, removed: tuple[str, ...]) -> tuple[str, ...]:
         if not removed:

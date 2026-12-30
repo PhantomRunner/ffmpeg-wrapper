@@ -1,6 +1,5 @@
 """Package a native payload, optionally fetch pinned tools and verify the image."""
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -12,14 +11,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from distribution_common import artifact_name, verify_manifest
+from distribution_common import artifact_name, sha256, verify_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def digest(path: Path) -> str:
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def prepare_tools(directory: Path, pins: dict, *, download: bool = False) -> dict[str, Path]:
@@ -35,7 +29,7 @@ def prepare_tools(directory: Path, pins: dict, *, download: bool = False) -> dic
                     temporary = Path(stream.name)
                     with urllib.request.urlopen(request, timeout=30) as response:
                         shutil.copyfileobj(response, stream)
-                if digest(temporary) != pin['sha256']:
+                if sha256(temporary) != pin['sha256']:
                     raise SystemExit(f'Download checksum mismatch for {key}; review packaging/appimage-tools.json before retrying')
                 # A hard link publishes the complete, verified file atomically
                 # without overwriting a file created by another builder.
@@ -46,7 +40,7 @@ def prepare_tools(directory: Path, pins: dict, *, download: bool = False) -> dic
             finally:
                 if temporary is not None:
                     temporary.unlink(missing_ok=True)
-        if not path.is_file() or digest(path) != pin['sha256']:
+        if not path.is_file() or sha256(path) != pin['sha256']:
             raise SystemExit(f'Missing or mismatched {key}; supply the pinned file from {pin["url"]}')
         if not os.access(path, os.X_OK):
             path.chmod(path.stat().st_mode | 0o100)
@@ -113,9 +107,9 @@ def main() -> None:
                         '--runtime-file', str(tools['runtime']), str(appdir), str(output)],
                        env=dict(os.environ, ARCH='x86_64'), check=True)
     output.chmod(0o755)
-    checksum.write_text(f'{digest(output)}  {output.name}\n', encoding='utf-8')
+    checksum.write_text(f'{sha256(output)}  {output.name}\n', encoding='utf-8')
     metadata.write_text(json.dumps({'payload': info, 'appimage_tools': pins,
-                                   'tools_manifest_sha256': digest(args.tools_manifest),
+                                   'tools_manifest_sha256': sha256(args.tools_manifest),
                                    'signed': False, 'build_platform': platform.platform()},
                                   indent=2), encoding='utf-8')
     if args.verify:

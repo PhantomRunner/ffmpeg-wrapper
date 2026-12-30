@@ -2,10 +2,11 @@
 import json
 import re
 from collections import Counter
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
+from types import MappingProxyType
 
 from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.conversion import ConversionRequest
@@ -17,9 +18,9 @@ from media_wrapper.domain.remux import Container
 
 SETTINGS = ('container', 'width', 'height', 'fps', 'audio_bitrate', 'mode', 'crf',
             'video_bitrate', 'preset', 'audio_quality', 'target_size_bytes', 'hardware_mode',
-            'gpu_encoder', 'metadata_policy', 'chapter_policy', 'custom_arguments')
-REMUX_SETTINGS = ('container', 'metadata_policy', 'chapter_policy')
-OPTIONAL_SETTINGS = ('codec_profile', 'pixel_format', 'target_size', 'deep_verify')
+            'gpu_encoder', 'metadata_policy', 'chapter_policy', 'custom_arguments',
+            'codec_profile', 'pixel_format', 'target_size', 'deep_verify')
+REMUX_SETTINGS = ('container', 'metadata_policy', 'chapter_policy', 'deep_verify')
 STREAM_KINDS = {'video', 'audio', 'subtitle', 'attachment', 'data', 'unknown'}
 
 
@@ -46,6 +47,10 @@ class NamedPreset:
     extraction: str = ''
     variant: str = ''
     track_rules: tuple[TrackRule, ...] = ()
+
+
+def _setting_names(operation):
+    return REMUX_SETTINGS if operation == MediaOperation.REMUX else SETTINGS
 
 
 def _profile_template():
@@ -119,9 +124,7 @@ def parse_named_preset(data):
     if not isinstance(name, str) or not name.strip() or len(name) > 120 or any(ord(c) < 32 for c in name):
         raise ValueError('Use a preset name of 1–120 characters without control characters')
     operation = MediaOperation(data['operation'])
-    supported = {f.name for f in fields(ConversionRequest)}
-    keys = tuple(key for key in (REMUX_SETTINGS + ('deep_verify',) if operation == MediaOperation.REMUX
-                else SETTINGS + OPTIONAL_SETTINGS) if key in supported)
+    keys = _setting_names(operation)
     if not isinstance(data['settings'], dict) or not data['settings'].keys() <= set(keys):
         raise ValueError('Invalid named preset settings')
     template = _profile_template()
@@ -156,39 +159,14 @@ def parse_named_preset(data):
 
 
 def capture_preset(draft, name, category='Custom'):
-    if draft.multiple_outputs:
-        return _capture_outputs(draft, name, category)
-    targets = draft.editable()
-    if not targets:
-        raise ValueError('Choose an inspected edit scope first')
-    keys = REMUX_SETTINGS if draft.operation == MediaOperation.REMUX else SETTINGS
-    values = {key: draft.value(key) for key in keys}
-    if any(value is MIXED for value in values.values()):
-        raise ValueError('This scope has mixed settings. Select one file or make the settings consistent before saving.')
-    policies = {}
-    for item in targets:
-        choices = dict(item.options[draft.operation].request.tracks)
-        for stream in item.media.streams:
-            if stream.index is None:
-                continue
-            value = choices.get(stream.index, 'omit')
-            if stream.kind in policies and policies[stream.kind] != value:
-                raise ValueError('Stream actions differ within this scope. Export an exact per-file profile or select consistent stream actions.')
-            policies[stream.kind] = value
-    return parse_named_preset({'name': name, 'operation': draft.operation.value, 'settings': values,
-                               'streams': policies, 'category': category})
-
-
-def _capture_outputs(draft, name, category):
     targets = draft.editable_outputs()
     if not targets:
         raise ValueError('Choose an inspected output first.')
     operation = targets[0].operation
     if any(output.operation != operation for output in targets):
         raise ValueError('Choose outputs with the same operation before saving a preset.')
-    keys = REMUX_SETTINGS + ('deep_verify',) if operation == MediaOperation.REMUX else SETTINGS + OPTIONAL_SETTINGS
-    request = targets[0].options[operation].request
-    values = {key: draft.value(key) for key in keys if hasattr(request, key)}
+    keys = _setting_names(operation)
+    values = {key: draft.value(key) for key in keys}
     if any(value is MIXED for value in values.values()):
         raise ValueError('This scope has mixed settings. Select one output before saving.')
     rule_sets = []
@@ -196,7 +174,7 @@ def _capture_outputs(draft, name, category):
         media = draft.items[output.source_id].media
         request = output.options[operation].request
         tracks = dict(request.tracks)
-        profiles = dict(getattr(request, 'stream_profiles', ()))
+        profiles = dict(request.stream_profiles)
         ordinals = Counter()
         rules = []
         for stream in media.streams:
@@ -277,8 +255,8 @@ def _extraction_jobs(media, preset, selected_streams):
     return jobs
 
 
-def _apply_outputs(draft, preset, ids, selected_streams):
-    outputs = draft._configurations(ids)
+def apply_named_preset(draft, preset, ids=None, *, selected_streams=()):
+    outputs = draft.editable_outputs(ids)
     if not outputs:
         raise ValueError('Choose an inspected output first.')
     if preset.extraction == 'selected' and len({output.source_id for output in outputs}) != 1:
@@ -304,9 +282,7 @@ def _apply_outputs(draft, preset, ids, selected_streams):
             settings = dict(preset.settings)
             if container is not None:
                 settings['container'] = container
-            if hasattr(options.request, 'stream_profiles'):
-                settings['stream_profiles'] = profiles
-            request = replace(options.request, tracks=tracks, **settings)
+            request = replace(options.request, tracks=tracks, stream_profiles=profiles, **settings)
             target.operation, target.label = preset.operation, label
             target.options[preset.operation] = replace(
                 options, request=request, preset_name=preset.name, folder=current.folder,
@@ -321,21 +297,6 @@ def _apply_outputs(draft, preset, ids, selected_streams):
     return tuple(created)
 
 
-def apply_named_preset(draft, preset, ids=None, *, selected_streams=()):
-    if draft.multiple_outputs:
-        return _apply_outputs(draft, preset, ids, selected_streams)
-    if draft.operation != preset.operation:
-        raise ValueError('Switch to the preset operation first')
-    for item in draft.editable():
-        for name, value in preset.settings:
-            draft.patch(name, value, (item.id,), preset_name=preset.name)
-        policies = dict(preset.streams)
-        current = dict(item.options[draft.operation].request.tracks)
-        tracks = tuple((stream.index, policies.get(stream.kind, current.get(stream.index, 'omit')))
-                       for stream in item.media.streams if stream.index is not None)
-        draft.patch('tracks', tracks, (item.id,), preset_name=preset.name)
-
-
 def named_presets_document(payload):
     if (not isinstance(payload, dict) or set(payload) != {'kind', 'version', 'presets'}
             or payload['kind'] != 'media-wrapper-presets' or type(payload['version']) is not int or payload['version'] not in (1, 2)
@@ -348,10 +309,7 @@ def named_presets_document(payload):
 
 
 @lru_cache(maxsize=1)
-def _factory_presets():
-    resource = files('media_wrapper').joinpath('resources', 'workflow-presets.json')
-    return tuple(named_presets_document(json.loads(resource.read_text(encoding='utf-8'))).items())
-
-
 def factory_presets():
-    return dict(_factory_presets())
+    """Shared by every caller: combine it with ``|`` instead of changing it."""
+    resource = files('media_wrapper').joinpath('resources', 'workflow-presets.json')
+    return MappingProxyType(named_presets_document(json.loads(resource.read_text(encoding='utf-8'))))

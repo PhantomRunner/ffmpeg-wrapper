@@ -7,11 +7,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QVBoxLayout, QWidget
 from media_wrapper.domain.workbench_preferences import PALETTES, THEMES, WorkbenchPreferences
 from media_wrapper.ui.theme import apply_theme, stylesheet, theme_colors
 from media_wrapper.ui.theme.tokens import SHADES, palette_colors
-from media_wrapper.ui.widgets.controls import (
-    ActionButton,
-    FieldRow,
-    PanelHeader,
-)
+from media_wrapper.ui.widgets.controls import ActionButton
 
 
 @pytest.fixture
@@ -36,18 +32,16 @@ def test_packaged_theme_resource_and_scoped_application(app):
 def test_controls_keep_keyboard_focus_and_names(app):
     window = QWidget()
     layout = QVBoxLayout(window)
-    header = PanelHeader('Output', 'Choose a new destination.')
     field = QLineEdit()
-    row = FieldRow('&Destination', field)
     action = ActionButton('Add to queue', primary=True)
-    for widget in (header, row, action):
+    for widget in (field, action):
         layout.addWidget(widget)
     apply_theme(window)
     window.show()
     window.activateWindow()
     field.setFocus()
     app.processEvents()
-    assert row.label.buddy() is field and field.accessibleName() == 'Destination'
+    assert action.accessibleName() == 'Add to queue'
     QTest.keyClick(field, Qt.Key.Key_Tab)
     assert action.hasFocus()
     clicked = []

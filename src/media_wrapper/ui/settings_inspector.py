@@ -25,11 +25,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from media_wrapper.application.conversion_service import profile_for_stream
 from media_wrapper.domain.capabilities import GPU_ENCODERS
 from media_wrapper.domain.containers import CONTAINERS
 from media_wrapper.domain.draft import MIXED, EditScope
 from media_wrapper.domain.inspection import InspectionStatus
-from media_wrapper.domain.operation_policy import ENCODERS
+from media_wrapper.domain.operation_policy import ENCODERS, SPEED_PRESETS
 from media_wrapper.domain.operations import MediaOperation, PreservationPolicy
 from media_wrapper.domain.remux import Container
 from media_wrapper.i18n import t, tn
@@ -165,7 +166,7 @@ class SettingsInspector(QWidget):
         self.fields = {}
         self.groups = {}
         self.stream_key = None
-        self.stream_item = None
+        self.stream_media = None
         self._named_presets = {}
         self._preset_label = 'Custom'
         self._intent_target = None
@@ -230,14 +231,6 @@ class SettingsInspector(QWidget):
         self._spin('crf', 'Quality (CRF)', 0, 51, 'media', hint='Lower = higher quality. A GPU encoder uses its closest equivalent.')
         self._spin('video_bitrate', 'Video bitrate', 32, 200000, 'media', 1000, ' kb/s')
         self._add_size_limit()
-        self._combo('preset', 'Encoder speed', [(n, n) for n in ('ultrafast', 'superfast', 'veryfast',
-                    'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow')], 'media')
-        self._combo('hardware_mode', 'Processing', [('Software only', 'CPU'), ('Require GPU', 'GPU'),
-                    ('Automatic', 'Auto'), ('Prefer GPU, allow software', 'Prefer GPU')], 'media')
-        self._combo('gpu_encoder', 'Tested encoder', [('Auto', 'auto')], 'media')
-        self.hardware_note = InspectorLabel('A GPU is offered after it passes the runtime test. An exact target size always uses the CPU.')
-        self.hardware_note.setProperty('role', 'fieldHelp')
-        self.groups['media'][1].addWidget(self.hardware_note)
 
         self._section('audio', 'Audio')
         self._combo('audio_encoder', 'Audio codec', [('Copy', 'copy'), ('AAC', 'aac'), ('PCM 16-bit', 'pcm_s16le'),
@@ -320,10 +313,12 @@ class SettingsInspector(QWidget):
                 action.setToolTip(t(label))
         self.groups['advanced'][1].addWidget(self.profile_import)
         self.groups['advanced'][1].addWidget(self.profile_export)
-        for name in ('preset', 'hardware_mode', 'gpu_encoder'):
-            self.groups['media'][1].removeWidget(self.fields[name])
-            self.groups['advanced'][1].addWidget(self.fields[name])
-        self.groups['media'][1].removeWidget(self.hardware_note)
+        self._combo('preset', 'Encoder speed', [(name, name) for name in SPEED_PRESETS], 'advanced')
+        self._combo('hardware_mode', 'Processing', [('Software only', 'CPU'), ('Require GPU', 'GPU'),
+                    ('Automatic', 'Auto'), ('Prefer GPU, allow software', 'Prefer GPU')], 'advanced')
+        self._combo('gpu_encoder', 'Tested encoder', [('Auto', 'auto')], 'advanced')
+        self.hardware_note = InspectorLabel('A GPU is offered after it passes the runtime test. An exact target size always uses the CPU.')
+        self.hardware_note.setProperty('role', 'fieldHelp')
         self.groups['advanced'][1].addWidget(self.hardware_note)
         self._preset_actions = QBoxLayout(QBoxLayout.Direction.TopToBottom)
         for title, signal in (('Save preset…', self.save_preset), ('Manage presets…', self.manage_presets),
@@ -390,7 +385,7 @@ class SettingsInspector(QWidget):
         field = ParameterField(title, control, hint)
         if name in HELP:
             control.setToolTip(HELP[name])
-        field.reset_requested.connect(lambda: self.reset_field.emit(name))
+        field.reset_requested.connect(lambda: self.reset_field.emit('audio_quality' if name == 'audio_mode' else name))
         self.fields[name] = field
         self.groups[section][1].addWidget(field)
         return control
@@ -458,7 +453,7 @@ class SettingsInspector(QWidget):
             for name, entry in ordered:
                 if category and entry.category != category:
                     continue
-                self.preset.addItem(('★ ' if entry.favorite else '') + t(name), 'named:' + name)
+                self.preset.addItem(('★ ' if entry.favorite else '') + t(name), name)
                 self.preset.setItemData(self.preset.count() - 1, t(entry.description), Qt.ItemDataRole.ToolTipRole)
 
     def _add_size_limit(self):
@@ -478,7 +473,7 @@ class SettingsInspector(QWidget):
         self._limit_row.addWidget(self.limit_value, 2)
         self._limit_row.addWidget(self.limit_unit, 1)
         self.size_limit = ParameterField('Maximum size', box, 'A percentage is the reduction from the source size.')
-        self.size_limit.reset_requested.connect(lambda: self.reset_field.emit('target_size'))
+        self.size_limit.reset_requested.connect(lambda: self.reset_field.emit('target_size_bytes'))
         self.groups['media'][1].addWidget(self.size_limit)
         self.limit_value.editingFinished.connect(self._size_limit_changed)
         self.limit_unit.currentIndexChanged.connect(self._size_limit_changed)
@@ -527,7 +522,8 @@ class SettingsInspector(QWidget):
             except ValueError:
                 self.fields[name].show_error('Use comma-separated stream indices.')
                 return
-        self.fields[name].show_error('') if name in self.fields else None
+        if name in self.fields:
+            self.fields[name].show_error('')
         self.field_changed.emit(name, value)
 
     def _scope_changed(self):
@@ -543,44 +539,32 @@ class SettingsInspector(QWidget):
         if folder:
             self._emit('folder', folder)
 
-    def render(self, draft, capabilities=None, named_presets=None):
-        named_presets = named_presets or {}
+    def render(self, draft, capabilities, named_presets):
         self.rendering = True
         try:
-            active = draft.outputs.get(draft.active_output_id) if draft.multiple_outputs else None
-            item = draft.items.get(active.source_id) if active else (
-                draft.items.get(draft.selected[0]) if len(draft.selected) == 1 else None)
-            targets = draft.editable_outputs() if draft.multiple_outputs else draft.editable()
+            active = draft.outputs.get(draft.active_output_id)
+            item = draft.items[active.source_id] if active else None
+            targets = draft.editable_outputs()
             self.heading.set_content(f'{item.path.name} / {output_label(active)}' if active else t(draft.operation.value.title() + ' settings'),
                                      single_line=True)
             self.scope.clear()
-            if draft.multiple_outputs:
-                self.scope.addItem(t('Edit: Focused output'), EditScope.ACTIVE.value)
-                selected = len(draft.selected_outputs)
-                included = sum(output.included for output in draft.outputs.values())
-                noun = 'outputs'
-            else:
-                selected = len(draft.selected)
-                included = sum(item.included for item in draft.items.values())
-                noun = 'files'
-            self.scope.addItem(t(f'Edit: Selected {noun} ({{count}})', count=selected), EditScope.SELECTED.value)
-            self.scope.addItem(t(f'Edit: Included {noun} ({{count}})', count=included), EditScope.INCLUDED.value)
+            self.scope.addItem(t('Edit: Focused output'), EditScope.ACTIVE.value)
+            self.scope.addItem(t('Edit: Selected outputs ({count})', count=len(draft.selected_outputs)), EditScope.SELECTED.value)
+            self.scope.addItem(t('Edit: Included outputs ({count})', count=sum(output.included for output in draft.outputs.values())),
+                               EditScope.INCLUDED.value)
             self.scope.setCurrentIndex(self.scope.findData(draft.scope.value))
             waiting = any(not source.inspection or source.inspection.status in (InspectionStatus.PENDING, InspectionStatus.RUNNING)
                           for source in draft.targets())
-            count = len(targets)
             self.scope_note.set_content('Wait for probing in this scope, or choose a different scope.' if waiting else
-                                    tn(f'{{n}} {noun[:-1]} editable · Changes apply to this scope',
-                                       f'{{n}} {noun} editable · Changes apply to this scope', count))
+                                    tn('{n} output editable · Changes apply to this scope',
+                                       '{n} outputs editable · Changes apply to this scope', len(targets)))
             self.config.setEnabled(bool(targets) and not waiting)
             self.groups['output'][0].setEnabled(bool(targets) and not waiting)
             self.preset.setEnabled(bool(targets) and not waiting)
-            configurations = tuple((draft.items[output.source_id], output, output.operation) for output in targets) if draft.multiple_outputs else (
-                tuple((source, source, draft.operation) for source in targets))
-            names = [t(config.options[op].preset_name) + (t(' (modified)') if config.options[op].preset_modified else '')
-                     for _, config, op in configurations]
+            current = [output.options[output.operation] for output in targets]
+            names = [t(options.preset_name) + (t(' (modified)') if options.preset_modified else '') for options in current]
             self._preset_label = 'Mixed' if names and len(set(names)) > 1 else names[0] if names and names[0] else 'Custom'
-            operations = {op for _, _, op in configurations}
+            operations = {output.operation for output in targets}
             self._named_presets = named_presets
             old_category = self.intent.currentData()
             option = active.options.get(active.operation) if active else None
@@ -612,15 +596,26 @@ class SettingsInspector(QWidget):
             for name in sorted(capabilities.working() if capabilities else ()):
                 gpu.addItem(name, name)
             has_video, has_audio = (
-                any(stream.kind == kind and not getattr(stream, 'is_artwork', False) and
-                    dict(config.options[op].request.tracks).get(stream.index, 'omit') != 'omit'
-                    for source, config, op in configurations for stream in source.media.streams)
+                any(stream.kind == kind and not stream.is_artwork and
+                    dict(options.request.tracks).get(stream.index, 'omit') != 'omit'
+                    for output, options in zip(targets, current, strict=True)
+                    for stream in draft.items[output.source_id].media.streams)
                 for kind in ('video', 'audio')
             )
             remux = (operations == {MediaOperation.REMUX} if operations else draft.operation == MediaOperation.REMUX)
             encode_scope = not remux and len(operations) <= 1
             self._sections = {'audio': encode_scope and has_audio}
             mode, audio_quality = draft.value('mode'), draft.value('audio_quality')
+            encoder, audio_encoder = draft.value('video_encoder'), draft.value('audio_encoder')
+            video, audio = encode_scope and has_video, encode_scope and has_audio
+            aac = audio_encoder in ('aac', MIXED)
+            shown = dict.fromkeys(('video_encoder', 'mode', 'preset', 'hardware_mode', 'gpu_encoder', 'width', 'height', 'fps',
+                                   'codec_profile', 'pixel_format'), video) | {
+                'crf': video and mode == 'quality', 'video_bitrate': video and mode == 'bitrate', 'audio_mode': audio and aac,
+                'audio_quality': audio and aac and audio_quality is not None,
+                'audio_bitrate': (audio and audio_encoder in ('aac', 'libmp3lame', 'libopus', MIXED)
+                                  and (not aac or audio_quality is None or audio_quality is MIXED)),
+                'track_order': len(targets) == 1, 'custom_arguments': len(targets) == 1}
             for name, field in self.fields.items():
                 value = ('bitrate' if audio_quality is None else MIXED if audio_quality is MIXED else 'quality') if name == 'audio_mode' else draft.value(name)
                 control = field.control
@@ -644,22 +639,7 @@ class SettingsInspector(QWidget):
                         control.setText('' if value is None or value is MIXED else ','.join(map(str, value)) if isinstance(value, tuple) else str(value))
                         control.setPlaceholderText(t('Mixed — enter a value to apply') if value is MIXED
                                                    else control.property('defaultPlaceholder') or '')
-                visible = True
-                if name in ('video_encoder', 'mode', 'crf', 'video_bitrate', 'preset', 'hardware_mode', 'gpu_encoder'):
-                    visible = encode_scope and has_video
-                if name == 'crf':
-                    visible = visible and mode == 'quality'
-                elif name == 'video_bitrate':
-                    visible = visible and mode == 'bitrate'
-                elif name == 'audio_quality':
-                    visible = has_audio and audio_quality is not None
-                elif name == 'audio_bitrate':
-                    visible = has_audio and (audio_quality is None or audio_quality is MIXED)
-                elif name in ('width', 'height', 'fps', 'codec_profile', 'pixel_format'):
-                    visible = encode_scope and has_video
-                elif name in ('track_order', 'custom_arguments'):
-                    visible = len(targets) == 1
-                field.setVisible(visible)
+                field.setVisible(shown.get(name, True))
             self.hardware_note.setVisible(not remux and has_video)
             if capabilities:
                 for name in ('video_encoder', 'audio_encoder'):
@@ -670,19 +650,11 @@ class SettingsInspector(QWidget):
                         control.model().item(index).setEnabled(available)
                 hardware = self.fields['hardware_mode'].control
                 hardware.model().item(hardware.findData('GPU')).setEnabled(bool(capabilities.working()))
-            encoder = draft.value('video_encoder')
             quality_supported = encoder in ('libx264', 'libx265', 'libsvtav1', 'libaom-av1', 'libvpx-vp9', MIXED)
             self.fields['crf'].control.setEnabled(quality_supported)
             self.fields['crf'].show_error('Choose an encoder with quality control, or use Encoder default.'
                                           if has_video and not remux and mode == 'quality' and not quality_supported else '')
-            audio_encoder = draft.value('audio_encoder')
-            aac = audio_encoder in ('aac', MIXED)
-            bitrate = audio_encoder in ('aac', 'libmp3lame', 'libopus', MIXED)
-            self.fields['audio_mode'].setVisible(encode_scope and has_audio and aac)
-            self.fields['audio_quality'].setVisible(encode_scope and has_audio and aac and audio_quality is not None)
-            self.fields['audio_bitrate'].setVisible(encode_scope and has_audio and bitrate and
-                                                  (not aac or audio_quality is None or audio_quality is MIXED))
-            self._render_size_limit(draft, encode_scope and has_video and mode == 'target')
+            self._render_size_limit(draft, video and mode == 'target')
             deep_verify = draft.value('deep_verify')
             self.verify_decode.setTristate(deep_verify is MIXED)
             self.verify_decode.setCheckState(Qt.CheckState.PartiallyChecked if deep_verify is MIXED else
@@ -691,8 +663,7 @@ class SettingsInspector(QWidget):
             auto = draft.value('auto_number')
             self.auto_number.setTristate(auto is MIXED)
             self.auto_number.setCheckState(Qt.CheckState.PartiallyChecked if auto is MIXED else Qt.CheckState.Checked if auto else Qt.CheckState.Unchecked)
-            source = item if item and item.inspected else None
-            self._render_streams(source, active.operation if active else draft.operation, capabilities, active)
+            self._render_streams(item.media if item and item.inspected else None, active, capabilities)
         finally:
             self.rendering = False
 
@@ -703,7 +674,7 @@ class SettingsInspector(QWidget):
             return
         actions = dict(options.request.tracks)
         codecs = []
-        video = sum(stream.kind == 'video' and not getattr(stream, 'is_artwork', False) and actions.get(stream.index) != 'omit'
+        video = sum(stream.kind == 'video' and not stream.is_artwork and actions.get(stream.index) != 'omit'
                     for stream in source.media.streams if stream.index in actions)
         audio = sum(stream.kind == 'audio' and actions.get(stream.index) != 'omit'
                     for stream in source.media.streams if stream.index in actions)
@@ -725,21 +696,24 @@ class SettingsInspector(QWidget):
         parts = [CONTAINERS[options.request.container].label, *dict.fromkeys(codecs), tracks]
         self.quick_summary.set_content(' · '.join(parts))
 
-    def _render_streams(self, item, operation, capabilities, output=None):
-        request = (output or item).options[operation].request if item else None
-        key = ((output or item).id if item else None, request.tracks if request else (),
-               request.stream_profiles if request else (), operation,
-               capabilities.build.identity if capabilities else None)
-        self.tracks.setVisible(item is not None)
-        self.stream_note.set_content(t('Stream mapping for this output of {name}.', name=item.path.name) if item else
-                                'Select one inspected row to map its streams. Indices are per file.')
+    def _render_streams(self, media, output, capabilities):
+        self.tracks.setVisible(media is not None)
+        if media is None:
+            self.stream_note.set_content('Select one inspected row to map its streams. Indices are per file.')
+            self.stream_key = self.stream_media = None
+            self.tracks.setRowCount(0)
+            return
+        self.stream_note.set_content(t('Stream mapping for this output of {name}.', name=media.path.name))
+        operation = output.operation
+        request = output.options[operation].request
+        key = (output.id, media, request.tracks, request.stream_profiles, operation,
+               capabilities.build if capabilities else None)
         if key == self.stream_key:
             return
-        self.stream_key, self.stream_item = key, item
-        self.stream_output = output
-        self.tracks.setRowCount(len(item.media.streams) if item else 0)
-        for row, stream in enumerate(item.media.streams if item else ()):
-            role = item.media.stream_role(stream)
+        self.stream_key, self.stream_media, self.stream_output = key, media, output
+        self.tracks.setRowCount(len(media.streams))
+        for row, stream in enumerate(media.streams):
+            role = media.stream_role(stream)
             label = f'{stream.title} ({t(role)})' if stream.title and role != stream.kind else stream.title or t(role)
             cell = QTableWidgetItem(f'{stream.index}: {label} / {stream.codec} / {stream.language or "und"}')
             cell.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
@@ -767,22 +741,19 @@ class SettingsInspector(QWidget):
                                               action.setEnabled(control.currentData() not in ('omit', 'copy') and kind in ('video', 'audio')))
 
     def _streams_edited(self):
-        if not self.rendering and self.stream_item:
+        if not self.rendering and self.stream_media:
             tracks = tuple((stream.index, self.tracks.cellWidget(row, 1).currentData())
-                           for row, stream in enumerate(self.stream_item.media.streams) if stream.index is not None)
-            output = self.stream_output or self.stream_item
+                           for row, stream in enumerate(self.stream_media.streams) if stream.index is not None)
+            output = self.stream_output
             self.streams_changed.emit(output.id, tracks)
-            if self.stream_output:
-                request = output.options[output.operation].request
-                current = dict(tracks)
-                profiles = tuple((index, profile) for index, profile in request.stream_profiles
-                                 if current.get(index) == profile.encoder)
-                if profiles != request.stream_profiles:
-                    self.stream_profiles_changed.emit(output.id, profiles)
+            request = output.options[output.operation].request
+            current = dict(tracks)
+            profiles = tuple((index, profile) for index, profile in request.stream_profiles
+                             if current.get(index) == profile.encoder)
+            if profiles != request.stream_profiles:
+                self.stream_profiles_changed.emit(output.id, profiles)
 
     def _edit_stream(self, stream):
-        from media_wrapper.application.conversion_service import profile_for_stream
-
         output = self.stream_output
         request = output.options[output.operation].request
         encoder = dict(request.tracks).get(stream.index)

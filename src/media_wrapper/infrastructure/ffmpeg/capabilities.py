@@ -1,47 +1,19 @@
-"""Selected-binary inventory, cached by executable identity and version."""
-import re
+"""What the selected build reports about itself."""
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event
 
 from media_wrapper.domain.capabilities import BuildCapabilities
 from media_wrapper.infrastructure.ffmpeg.encoders import parse_encoders
 from media_wrapper.infrastructure.ffmpeg.probe_service import run_cancellable_probe
 
-_CACHE: dict[tuple, BuildCapabilities] = {}
-_LOCK = Lock()
 
-
-def read_binary(ffmpeg: Path, args: list[str], event: Event) -> str:
-    result = run_cancellable_probe([str(ffmpeg), '-hide_banner', *args], event, timeout=15)
+def read_binary(ffmpeg: Path, option: str, event: Event) -> str:
+    result = run_cancellable_probe([str(ffmpeg), '-hide_banner', option], event, timeout=15)
     if result.returncode:
         raise RuntimeError(f'Capability query failed: {result.stderr[-4000:]}')
     return result.stdout
 
 
-def parse_hwaccels(text: str) -> tuple[str, ...]:
-    return tuple(line.strip() for line in text.splitlines() if re.fullmatch(r'[a-z0-9_]+', line.strip()))
-
-
-def discover_build(ffmpeg: Path, event: Event, *, refresh: bool = False) -> BuildCapabilities:
-    executable = ffmpeg.resolve(strict=True)
-    stat = executable.stat()
-    version = read_binary(executable, ['-version'], event)
-    identity = (str(executable), stat.st_size, stat.st_mtime_ns, version)
-    with _LOCK:
-        if not refresh and identity in _CACHE:
-            return _CACHE[identity]
-    encoders = parse_encoders(read_binary(executable, ['-encoders'], event))
-    build = BuildCapabilities(identity, version, read_binary(executable, ['-buildconf'], event), encoders,
-                              parse_hwaccels(read_binary(executable, ['-hwaccels'], event)))
-    current = executable.stat()
-    if (current.st_size, current.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
-        raise RuntimeError('FFmpeg changed during discovery; scan again')
-    with _LOCK:
-        # Bound the in-memory cache and discard older identities for this path.
-        for cached in list(_CACHE):
-            if cached[0] == str(executable) and cached != identity:
-                del _CACHE[cached]
-        if len(_CACHE) >= 8:
-            _CACHE.clear()
-        _CACHE[identity] = build
-    return build
+def discover_build(ffmpeg: Path, event: Event) -> BuildCapabilities:
+    return BuildCapabilities(read_binary(ffmpeg, '-version', event), read_binary(ffmpeg, '-buildconf', event),
+                             parse_encoders(read_binary(ffmpeg, '-encoders', event)))

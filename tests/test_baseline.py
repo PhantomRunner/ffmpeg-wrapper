@@ -2,6 +2,7 @@
 import json
 import subprocess
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -69,13 +70,11 @@ def test_probe_paths_are_absolute_single_arguments(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     source = Path('-clip ü.wav')
     source.touch()
-    def run(args, **kwargs):
+    def run(args, _event):
         assert args[-1] == str(source.absolute())
-        assert kwargs.get('shell', False) is False
-        assert kwargs['timeout'] == 30
         return subprocess.CompletedProcess(args, 0, json.dumps({'streams': [{'index': 2}]}), '')
-    monkeypatch.setattr('media_wrapper.infrastructure.ffmpeg.probe_service.subprocess.run', run)
-    assert inspect_media(Path('ffprobe'), source).streams[0].index == 2
+    monkeypatch.setattr('media_wrapper.infrastructure.ffmpeg.probe_service.run_cancellable_probe', run)
+    assert inspect_media(Path('ffprobe'), source, Event()).streams[0].index == 2
 
 
 @pytest.mark.parametrize(('stdout', 'stderr', 'code', 'exception'), [
@@ -86,17 +85,17 @@ def test_probe_paths_are_absolute_single_arguments(tmp_path, monkeypatch):
 def test_bad_probe_output(tmp_path, monkeypatch, stdout, stderr, code, exception):
     source = tmp_path/'input'
     source.touch()
-    monkeypatch.setattr('media_wrapper.infrastructure.ffmpeg.probe_service.subprocess.run',
-                        lambda args, **kw: subprocess.CompletedProcess(args, code, stdout, stderr))
+    monkeypatch.setattr('media_wrapper.infrastructure.ffmpeg.probe_service.run_cancellable_probe',
+                        lambda args, _event: subprocess.CompletedProcess(args, code, stdout, stderr))
     with pytest.raises(exception):
-        inspect_media(Path('ffprobe'), source)
+        inspect_media(Path('ffprobe'), source, Event())
 
 
 def test_missing_source_does_not_launch_process(tmp_path, monkeypatch):
-    monkeypatch.setattr('media_wrapper.infrastructure.ffmpeg.probe_service.subprocess.run',
+    monkeypatch.setattr('media_wrapper.infrastructure.ffmpeg.probe_service.run_cancellable_probe',
                         lambda *args, **kw: pytest.fail('Process launched for missing source'))
     with pytest.raises(FileNotFoundError):
-        inspect_media(Path('ffprobe'), tmp_path/'missing')
+        inspect_media(Path('ffprobe'), tmp_path/'missing', Event())
 
 
 @pytest.mark.parametrize('duration', ['NaN', 'Infinity', '-1', 'N/A', None])

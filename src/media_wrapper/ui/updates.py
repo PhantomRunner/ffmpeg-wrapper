@@ -185,7 +185,7 @@ class UpdateSettings(QWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.check = large_button(t('Check now'))
-        self.check.set_icon('refresh')
+        self.check.set_icon('reset')
         self.check.clicked.connect(updates.check)
         state = QHBoxLayout()
         state.setSpacing(2 * SPACING)

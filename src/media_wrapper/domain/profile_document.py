@@ -7,7 +7,7 @@ from typing import Any
 from media_wrapper.domain.capabilities import GPU_ENCODERS
 from media_wrapper.domain.conversion import ConversionRequest
 from media_wrapper.domain.custom_options import parse_custom_options
-from media_wrapper.domain.operation_policy import ENCODERS
+from media_wrapper.domain.operation_policy import ENCODERS, SPEED_PRESETS
 from media_wrapper.domain.operations import (
     EncodingProfile,
     MediaOperation,
@@ -79,7 +79,7 @@ def parse_profile(payload: Any, destination: Path) -> ConversionRequest:
         value = data[key]
         if value is not None and (not low <= value <= high or value % step):
             raise ValueError(f'Profile {key} cannot be represented by the form')
-    if data['preset'] not in {'ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow'}:
+    if data['preset'] not in SPEED_PRESETS:
         raise ValueError('Unsupported profile preset')
     tracks = data['tracks']
     if not isinstance(tracks, list) or len(tracks) > 256:
