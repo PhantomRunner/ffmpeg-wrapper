@@ -13,12 +13,12 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QScrollArea,
     QSizePolicy,
     QSpinBox,
-    QTabBar,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -35,8 +35,14 @@ from media_wrapper.domain.operations import MediaOperation, PreservationPolicy
 from media_wrapper.domain.remux import Container
 from media_wrapper.i18n import t, tn
 from media_wrapper.ui.parameter_help import HELP
+from media_wrapper.ui.widgets.chapters import LevelTabs
 from media_wrapper.ui.widgets.combo_box import ReadableComboBox
 from media_wrapper.ui.widgets.controls import ActionButton
+from media_wrapper.ui.widgets.motion import Transition
+from media_wrapper.ui.widgets.reveal import Veil
+
+# A lower panel scrolls the output fields with the others, so that these keep enough room.
+_PINNED_OUTPUT_HEIGHT = 520
 
 
 def output_label(output):
@@ -155,13 +161,20 @@ class SettingsInspector(QWidget):
         super().__init__(parent)
         self._compact = None
         self.setObjectName('processingInspector')
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setMinimumWidth(260)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(8)
+        # The name and the levels stay while the fields scroll and while the level changes.
+        self._header = QVBoxLayout()
+        self._header.setSpacing(4)
+        outer.addLayout(self._header)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         outer.addWidget(self.scroll, 1)
+        self._footer = QVBoxLayout()
+        outer.addLayout(self._footer)
         self.rendering = False
         self.fields = {}
         self.groups = {}
@@ -174,18 +187,16 @@ class SettingsInspector(QWidget):
         body.setProperty('role', 'formBody')
         self.scroll.setWidget(body)
         layout = QVBoxLayout(body)
-        layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(12)
         self.heading = InspectorLabel()
         self.heading.set_content('Operation settings', single_line=True)
         self.heading.setProperty('role', 'panelTitle')
-        layout.addWidget(self.heading)
-        self.tabs = QTabBar()
+        self._header.addWidget(self.heading)
+        self.tabs = LevelTabs()
         self.tabs.setAccessibleName('Processing settings level')
-        self.tabs.setExpanding(False)
         for name in ('Quick', 'Custom', 'Advanced'):
             self.tabs.addTab(name)
-        layout.addWidget(self.tabs)
+        self._header.addWidget(self.tabs)
         self.scope = self._form_combo()
         self.scope.setAccessibleName('Edit scope')
         self.scope.currentIndexChanged.connect(self._scope_changed)
@@ -246,10 +257,15 @@ class SettingsInspector(QWidget):
         self.groups['streams'][1].addWidget(self.stream_note)
         self.tracks = QTableWidget(0, 3)
         self.tracks.setHorizontalHeaderLabels(['Source stream', 'Action', 'Settings'])
-        self.tracks.horizontalHeader().setStretchLastSection(True)
+        columns = self.tracks.horizontalHeader()
+        columns.setMinimumSectionSize(112)
+        columns.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        columns.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.tracks.setColumnWidth(2, 116)
         self.tracks.verticalHeader().hide()
-        self.tracks.setMinimumHeight(85)
-        self.tracks.setMaximumHeight(180)
+        self.tracks.verticalHeader().setDefaultSectionSize(42)
+        self.tracks.setSizeAdjustPolicy(QTableWidget.SizeAdjustPolicy.AdjustToContents)
+        self.tracks.setMaximumHeight(220)
         self.tracks.setAccessibleName('Per-file stream mapping')
         self.groups['streams'][1].addWidget(self.tracks)
         for name, title in (('metadata_policy', 'Metadata'), ('chapter_policy', 'Chapters')):
@@ -329,12 +345,12 @@ class SettingsInspector(QWidget):
         layout.addLayout(self._preset_actions)
         self.scroll.viewport().installEventFilter(self)
         layout.addStretch()
-        self.config_layout.removeWidget(self.groups['output'][0])
-        outer.addWidget(self.groups['output'][0])
         self._body_layout = layout
-        self._outer_layout = outer
         self._sections = {}
-        self.tabs.currentChanged.connect(self._tab_visibility)
+        self._place_output()
+        self.veil = Veil(body, 'panel')
+        self.arrival = Transition(self, self._cover, 1.0)
+        self.tabs.currentChanged.connect(self._level_changed)
         self._tab_visibility()
 
     def eventFilter(self, watched, event):
@@ -344,7 +360,9 @@ class SettingsInspector(QWidget):
             gutter = 8 if compact else 12
             if compact != self._compact:
                 self._compact = compact
-                self._body_layout.setContentsMargins(gutter, 12, gutter, 12)
+                self._header.setContentsMargins(gutter, 12, gutter, 0)
+                self._body_layout.setContentsMargins(gutter, 4, gutter, 12)
+                self._footer.setContentsMargins(gutter, 0, gutter, 8)
                 for _, layout in self.groups.values():
                     if compact:
                         margins = layout.contentsMargins()
@@ -363,10 +381,35 @@ class SettingsInspector(QWidget):
             needed += actions.spacing() * (actions.count() - 1)
             actions.setDirection(QBoxLayout.Direction.LeftToRight if available >= needed
                                  else QBoxLayout.Direction.TopToBottom)
+            self._cover()
         return super().eventFilter(watched, event)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_output()
+
+    def _place_output(self):
+        """One place for all levels, so the output fields never jump between them."""
+        box = self.groups['output'][0]
+        pinned = self.height() >= _PINNED_OUTPUT_HEIGHT
+        if pinned and self._footer.indexOf(box) < 0:
+            self._footer.addWidget(box)
+        elif not pinned and self._body_layout.indexOf(box) < 0:
+            self._body_layout.insertWidget(self._body_layout.count() - 1, box)
+
+    def _level_changed(self):
+        self._tab_visibility()
+        self.scroll.verticalScrollBar().setValue(0)
+        self.arrival.go(0.0, animate=False)
+        self.arrival.go(1.0, animate=self.isVisible())
+
+    def _cover(self):
+        """What all levels share stays; the fields below it fade in where they will stay."""
+        body, shared = self.scroll.widget(), self.scope_note.geometry().bottom() + 1
+        self.veil.cover(body.rect().adjusted(0, shared, 0, 0), 1 - self.arrival.value)
+
     def ensureWidgetVisible(self, widget):
-        if self.groups['output'][0].isAncestorOf(widget):
+        if self._footer.indexOf(self.groups['output'][0]) >= 0 and self.groups['output'][0].isAncestorOf(widget):
             return
         for name, index in (('media', 1), ('audio', 1), ('streams', 2), ('advanced', 2)):
             if self.groups[name][0].isAncestorOf(widget):
@@ -429,15 +472,6 @@ class SettingsInspector(QWidget):
             self.groups[name][0].setVisible(tab == expected and self._sections.get(name, True))
         for widget in (self.intent_field, self.preset_field, self.quick_summary):
             widget.setVisible(tab == 0)
-        box = self.groups['output'][0]
-        if tab == 0 and self._body_layout.indexOf(box) < 0:
-            self._outer_layout.removeWidget(box)
-            self._body_layout.insertWidget(self._body_layout.count() - 1, box)
-            box.show()
-        elif tab != 0 and self._outer_layout.indexOf(box) < 0:
-            self._body_layout.removeWidget(box)
-            self._outer_layout.addWidget(box)
-            box.show()
         self.auto_number.setVisible(tab != 0)
 
     def _operation_changed(self, *_):
@@ -725,7 +759,7 @@ class SettingsInspector(QWidget):
                 if operation != MediaOperation.REMUX and not stream.is_artwork:
                     for encoder, (kind, _) in ENCODERS.items():
                         if kind == stream.kind and encoder not in GPU_ENCODERS and (not capabilities or encoder in capabilities.build.encoders):
-                            combo.addItem(t('Convert to {encoder}', encoder=encoder), encoder)
+                            combo.addItem(t('To {encoder}', encoder=encoder), encoder)
             value = dict(request.tracks).get(stream.index, 'omit')
             if combo.findData(value) < 0:
                 combo.addItem(t('{name} (unavailable)', name=value), value)

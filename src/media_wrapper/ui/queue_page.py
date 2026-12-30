@@ -39,6 +39,7 @@ from media_wrapper.ui.models.tasks import (
     QueueModel,
     TaskStatusDelegate,
 )
+from media_wrapper.ui.widgets.chapters import LevelTabs
 from media_wrapper.ui.widgets.combo_box import ReadableComboBox
 from media_wrapper.ui.widgets.controls import ActionButton
 
@@ -192,6 +193,7 @@ class QueuePage(QWidget):
         self.table.setItemDelegateForColumn(2, TaskStatusDelegate(self.table))
         self.table.setItemDelegateForColumn(3, ProgressDelegate(self.table))
         self.details = QTabWidget()
+        self.details.setTabBar(LevelTabs())
         self.results = QTableWidget(0, 10)
         self.results.setHorizontalHeaderLabels(('Source', 'Output', 'State', 'Original', 'Result', 'Change',
                                                 'Elapsed', 'Media properties', 'Encoding settings', 'Verification'))
@@ -208,11 +210,17 @@ class QueuePage(QWidget):
             widget.setProperty('role', 'code')
             widget.setAccessibleName(name)
             self.details.addTab(widget, name)
-        splitter = QSplitter(Qt.Orientation.Vertical)
-        splitter.addWidget(self.table)
-        splitter.addWidget(self.details)
-        splitter.setSizes([500, 230])
-        layout.addWidget(splitter, 1)
+        self.splitter = QSplitter(Qt.Orientation.Vertical)
+        self.splitter.addWidget(self.table)
+        self.splitter.addWidget(self.details)
+        self.splitter.setSizes([500, 230])
+        layout.addWidget(self.splitter, 1)
+        self.open_editor = ActionButton('Open the editor')
+        self.open_editor.clicked.connect(lambda: self.action.emit('editor'))
+        layout.addSpacing(4)
+        layout.addWidget(self.open_editor, 0, Qt.AlignmentFlag.AlignLeft)
+        self._filler = QWidget()
+        layout.addWidget(self._filler, 1)
         self.search.textChanged.connect(self._filter)
         self.filter.currentTextChanged.connect(self._filter)
         self.table.selectionModel().selectionChanged.connect(self.render_selection)
@@ -313,6 +321,13 @@ class QueuePage(QWidget):
         empty = 'No results. Verified outputs and other attempts appear here.' if self._results_mode else (
             'No jobs. Configure files in Workspace, then add them to the queue.')
         self.summary.setText(' · '.join(details) if details else t(empty))
+        # Two empty tables say less than the sentence above them and the way out of it.
+        blank = not any(not self._results_mode or r.status in TERMINAL for r in queue.records)
+        self.splitter.setVisible(not blank)
+        self.open_editor.setVisible(blank)
+        self._filler.setVisible(blank)
+        for control in (self.search, self.filter):
+            control.setEnabled(not blank)
 
     def render_selection(self, *_):
         selected = self.selected_records()

@@ -14,10 +14,11 @@ from media_wrapper.ui.widgets.motion import Transition
 
 
 class Veil(QWidget):
-    """The page colour over live widgets. A fade that does not redraw them through an effect."""
+    """The surface colour over live widgets. A fade that does not redraw them through an effect."""
 
-    def __init__(self, parent):
+    def __init__(self, parent, surface='background'):
         super().__init__(parent)
+        self.surface = surface
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.strength = 0.0
         self.hide()
@@ -30,7 +31,7 @@ class Veil(QWidget):
         self.update()
 
     def paintEvent(self, _event):
-        color = QColor(theme_colors(self.window().property('themeResolved'))['background'])
+        color = QColor(theme_colors(self.window().property('themeResolved'))[self.surface])
         color.setAlphaF(self.strength)
         QPainter(self).fillRect(self.rect(), color)
 

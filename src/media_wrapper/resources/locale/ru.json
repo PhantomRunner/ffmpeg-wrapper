@@ -82,6 +82,7 @@
  "Blood": "Кровь",
  "Browse…": "Выбрать…",
  "Build encoders": "Кодировщики сборки",
+ "Chapters": "Разделы",
  "CPU uses software encoding; GPU uses a tested device encoder; Auto selects according to available capability evidence. GPU can improve throughput with different quality and size tradeoffs. Use only tested encoders for this machine. Listing an encoder does not prove it can run; device initialization is checked again.": "Процессор даёт меньший файл при том же качестве, видеокарта работает в несколько раз быстрее. Предлагаются только кодировщики, которые прошли проверку на этом компьютере. Перед запуском они проверяются ещё раз.",
  "CRF controls quality for supported H.264/H.265 encoding. Lower means higher quality and usually more bytes. Use it when exact size is unimportant. This UI validates CRF 0–51 for H.264/H.265; these are not universal CQ ranges for other encoders. Stream copy ignores quality settings; selected-build validation remains authoritative.": "Чем меньше число, тем выше качество и обычно больше файл. Для H.264 и H.265 доступны значения от 0 до 51. На видеокарте берётся ближайшее соответствие. При копировании видео эта настройка не действует.",
  "Can encode video several times faster than the processor.": "Кодирует видео в несколько раз быстрее процессора.",
@@ -157,7 +158,6 @@
  "Continue with next job": "Продолжать со следующего",
  "Convert": "Конвертировать",
  "Convert settings": "Настройки конвертации",
- "Convert to {encoder}": "Кодировать в {encoder}",
  "Convert {n} files": [
   "Конвертировать {n} файл",
   "Конвертировать {n} файла",
@@ -446,6 +446,7 @@
  "Open output": "Открыть результат",
  "Open output folder": "Открыть папку результата",
  "Open the download page": "Открыть страницу загрузки",
+ "Open the editor": "Открыть редактор",
  "Open the result": "Открыть результат",
  "Open {page}": "Открыть: {page}",
  "Opens in DaVinci Resolve, Premiere and others": "Откроется в DaVinci Resolve, Premiere и других",
@@ -691,6 +692,7 @@
  "This job has no saved file for this action.": "У этого задания нет сохранённого файла.",
  "This source has no audio tracks.": "В этом файле нет звуковых дорожек.",
  "TiB": "ТиБ",
+ "To {encoder}": "В {encoder}",
  "Tokens: {name}, {operation}, {index}, {ext}, {stem}. Extension follows the container.": "Можно вставить: {name}, {operation}, {index}, {ext}, {stem}. Расширение зависит от контейнера.",
  "Too long for this limit: at most about {n} minutes fit.": [
   "Слишком длинная запись для этого лимита: поместится примерно {n} минута.",

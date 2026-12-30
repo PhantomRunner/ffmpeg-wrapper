@@ -52,7 +52,7 @@ def settings(request, tmp_path, monkeypatch):
     window.show()
     window.activateWindow()
     window.shell.set_page('settings')
-    app.processEvents()
+    wait(app, lambda: settled(window.shell.stack.arrival))
     detected.clear()
     yield app, window, detected
     window.close()
@@ -66,13 +66,12 @@ def settled(*transitions):
 
 
 def touch(window, device, start, end=None, steps=8):
-    handle = window.windowHandle()
-    QTest.touchEvent(handle, device).press(0, start).commit()
+    QTest.touchEvent(window, device).press(0, start).commit()
     if end is not None:
         for step in range(1, steps + 1):
             QTest.qWait(12)
-            QTest.touchEvent(handle, device).move(0, start + (end - start) * step / steps).commit()
-    QTest.touchEvent(handle, device).release(0, end or start).commit()
+            QTest.touchEvent(window, device).move(0, start + (end - start) * step / steps).commit()
+    QTest.touchEvent(window, device).release(0, end or start).commit()
     QApplication.processEvents()
 
 
@@ -407,6 +406,8 @@ def colored(window, scheme):
 def test_touch_chooses_a_palette_and_the_window_stays_usable(settings):
     app, window, _ = settings
     view, device, wash = window.settings_view, QTest.createTouchDevice(), window.theme_wash
+    # The whole section must fit: in one that scrolls, QScroller takes a second tap within 400 ms.
+    window.resize(1100, 800)
     view.theme.choose('dark')
     wait(app, lambda: settled(wash.growth))
     pinned = [button.mapTo(window, QPoint()) for button in view.palette_row.buttons.values()]

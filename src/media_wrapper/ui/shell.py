@@ -1,18 +1,17 @@
 """Native-window shell with one page in front. Pages own their contextual actions."""
 from PySide6.QtCore import QByteArray, QSettings, Qt, Signal
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QSplitter,
-    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from media_wrapper.i18n import t
+from media_wrapper.ui.widgets.chapters import ChapterStrip, PageStack, holds_focus
 from media_wrapper.ui.widgets.controls import ActionButton
 
 
@@ -41,48 +40,68 @@ class AppShell(QWidget):
         layout.setContentsMargins(16, 10, 16, 12)
         layout.setSpacing(10)
         header = QHBoxLayout()
-        title = QLabel('MediaWrapper')
-        title.setObjectName('brandTitle')
-        header.addWidget(title)
-        header.addSpacing(24)
-        self.navigation = QButtonGroup(self)
+        self.brand = QLabel('MediaWrapper')
+        self.brand.setObjectName('brandTitle')
+        self.brand.setContentsMargins(0, 0, 18, 0)
+        header.addWidget(self.brand)
+        self.chapters = ChapterStrip(t('Chapters'))
         self.buttons = {}
         self.widgets = {'home': home, 'workspace': workspace, 'queue': queue, 'results': queue, 'settings': settings}
         for route in self.widgets:
-            if route == 'settings':
-                header.addStretch()
-                self.expert = QCheckBox(t('Expert mode'))
-                self.expert.setToolTip(t('Show the detailed editor, the queue and the list of results'))
-                self.expert.setChecked(True)
-                self.expert.toggled.connect(self.set_expert)
-                header.addWidget(self.expert)
-                header.addSpacing(12)
-            button = ActionButton(t(route.title()))
-            button.setCheckable(True)
+            button = self.chapters.add(t(route.title()))
             button.setAccessibleName(t('Open {page}', page=t(route.title())))
-            self.navigation.addButton(button)
             self.buttons[route] = button
-            header.addWidget(button)
             button.clicked.connect(lambda _checked=False, route=route: self.set_page(route))
+        header.addWidget(self.chapters)
+        header.addStretch()
+        self.expert = QCheckBox(t('Expert mode'))
+        self.expert.setToolTip(t('Show the detailed editor, the queue and the list of results'))
+        self.expert.setChecked(True)
+        self.expert.toggled.connect(self.set_expert)
+        header.addWidget(self.expert)
         layout.addLayout(header)
-        self.stack = QStackedWidget()
+        self.stack = PageStack()
         for page in (home, workspace, queue, settings):
             self.stack.addWidget(page)
         layout.addWidget(self.stack, 1)
+        self.page = 'home'
         self.set_page('home')
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def _fit(self):
+        """The chapters need the room first; the title of the window also has the name."""
+        needed = sum(widget.sizeHint().width() for widget in (self.brand, self.chapters, self.expert))
+        self.brand.setVisible(needed + 12 <= self.contentsRect().width() - 32)
+
     def set_page(self, route):
+        order = list(self.widgets)
+        way = order.index(route) - order.index(self.page)
         self.page = route
         if route in self.EXPERT:
             self.expert.setChecked(True)
-        self.stack.setCurrentWidget(self.widgets[route])
+        leaving = self.stack.currentWidget()
+        moved = leaving is not self.widgets[route] and holds_focus(leaving)
         self.buttons[route].setChecked(True)
+        self.stack.setCurrentWidget(self.widgets[route])
+        if moved:  # Otherwise Qt gives the focus to any control of the new page.
+            self.buttons[route].setFocus(Qt.FocusReason.OtherFocusReason)
         self.page_changed.emit(route)
+        if way:
+            self.stack.arrive(1 if way > 0 else -1)
+
+    def show_waiting(self, count):
+        """The number of unfinished jobs, visible from every chapter."""
+        self.buttons['queue'].setText(t('Queue') + (f' · {count}' if count else ''))
+        self._fit()
 
     def set_expert(self, enabled):
         self.expert.setChecked(enabled)
         for route in self.EXPERT:
             self.buttons[route].setVisible(enabled)
+        self._fit()
         if not enabled and self.page in self.EXPERT:
             self.set_page('home')
 

@@ -297,6 +297,7 @@ class MainWindow(QMainWindow):
                 self.render_settings()
             else:
                 self.queue_page.render(controller.queue, bool(controller.calls.keys() - {'update'}))
+            self.shell.show_waiting(sum(record.status not in TERMINAL for record in controller.queue.records))
             self.status_label.setText(t('FFmpeg detected' if self.binaries else 'FFmpeg unavailable') +
                                       (t(' · Queue running') if controller.queue.running else ''))
         finally:
@@ -815,7 +816,9 @@ class MainWindow(QMainWindow):
         queue = self.controller.queue
         selected = self.queue_page.selected_records()
         filtered = self.queue_page.filtered_records()
-        if action == 'start':
+        if action == 'editor':
+            self.shell.set_page('workspace')
+        elif action == 'start':
             queue.start()
         elif action == 'cancel_all':
             queue.cancel_all()
